@@ -4,6 +4,9 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+### Fixed
+- Cross-machine discovery commands (`herdr machine list`, `herdr agent list` and `ssh … list --json`) no longer get an unused stdin pipe, which could fail while closing after the command had succeeded. When discovery fails, a `name@machine` send now says that no message was sent, so it is not mistaken for a delivery with an unknown outcome.
+
 ## [0.19.0] - 2026-11-23
 
 ### Highlights
