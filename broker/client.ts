@@ -53,6 +53,18 @@ function getLivenessTimeoutMs(): number {
   return Number.isSafeInteger(raw) && raw > 0 ? Math.min(raw, getLivenessIntervalMs()) : 5_000;
 }
 
+/** Deadline for the target-resolution list a named send runs before it writes. */
+function getResolveTimeoutMs(): number {
+  const raw = Number.parseInt(process.env.PI_INTERCOM_RESOLVE_TIMEOUT_MS ?? "", 10);
+  return Number.isSafeInteger(raw) && raw > 0 ? raw : 5_000;
+}
+
+/** Pause before the single resolve retry: long enough for a stalled event loop to drain. */
+function getResolveRetryDelayMs(): number {
+  const raw = Number.parseInt(process.env.PI_INTERCOM_RESOLVE_RETRY_MS ?? "", 10);
+  return Number.isSafeInteger(raw) && raw >= 0 ? raw : 2_000;
+}
+
 function connectToBrokerTarget(target: BrokerConnectTarget): net.Socket {
   return typeof target === "string"
     ? net.connect(target)
@@ -693,7 +705,7 @@ export class IntercomClient extends EventEmitter {
     }
 
     const resolveTarget = async (): Promise<{ id: string; epoch: string } | null> => {
-      const sessions = await this.listSessions();
+      const sessions = await this.listSessions({ timeoutMs: getResolveTimeoutMs() });
       const byId = sessions.find((session) => session.id === to);
       const byName = byId ? [] : sessions.filter((session) => session.name?.toLowerCase() === to.toLowerCase());
       const byPrefix = byId || byName.length > 0 ? [] : sessions.filter((session) => session.id.startsWith(to));
@@ -702,7 +714,20 @@ export class IntercomClient extends EventEmitter {
       return target?.endpointEpoch ? { id: target.id, epoch: target.endpointEpoch } : null;
     };
 
-    const target = await resolveTarget();
+    // A late list reply used to cost the whole message. One retry covers the
+    // common cause — this process's own event loop ran the 5 s timer late —
+    // without hiding a broker that is genuinely down.
+    const resolveTargetWithRetry = async (): Promise<{ id: string; epoch: string } | null> => {
+      try {
+        return await resolveTarget();
+      } catch (error) {
+        if (!this.isConnected()) throw error;
+        await new Promise((resolve) => setTimeout(resolve, getResolveRetryDelayMs()));
+        return resolveTarget();
+      }
+    };
+
+    const target = await resolveTargetWithRetry();
     if (!target) return sendOnce();
     const result = await sendOnce(target.id, target.epoch);
     if (result.code !== "E_TARGET_REBOUND") return result;
