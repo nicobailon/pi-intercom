@@ -13,6 +13,16 @@ function readCurrentSnapshot(client: HerdrClient): Promise<Awaited<ReturnType<He
   return activeSnapshot;
 }
 
+let activeAppListing: Promise<Awaited<ReturnType<HerdrClient["run"]>>> | undefined;
+
+/** One `herdr-app ls` per concurrent list burst; a settled listing is never reused. */
+function readCurrentAppListing(client: HerdrClient): Promise<Awaited<ReturnType<HerdrClient["run"]>>> {
+  if (activeAppListing) return activeAppListing;
+  activeAppListing = client.run(["ls"], { timeoutMs: 3_000 });
+  void activeAppListing.finally(() => { activeAppListing = undefined; });
+  return activeAppListing;
+}
+
 function record(value: unknown): RecordValue | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as RecordValue : undefined;
 }
@@ -55,7 +65,7 @@ export async function resolveHerdrLocations(sessions: SessionInfo[], options: Lo
 
 async function resolveAppLocations(sessions: SessionInfo[], options: LocationOptions): Promise<Map<string, HerdrLocation>> {
   const client = options.appClient ?? createHerdrClient({ bin: "herdr-app", missingMessage: "'herdr-app' is not on PATH." });
-  const result = await client.run(["ls"], { timeoutMs: 3_000 });
+  const result = await readCurrentAppListing(client);
   const locate = (fn: (terminalId: string) => HerdrLocation) => new Map(sessions.map((session) => [session.id, fn(session.herdrTerminalId!)]));
   if (result.ok === false) {
     const reason = result.error.code === "HERDR_UNAVAILABLE" ? "herdr_unavailable" : "command_failed";
