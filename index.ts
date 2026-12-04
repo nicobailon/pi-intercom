@@ -1271,7 +1271,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
 
       let activeClient: IntercomClient;
       try {
-        activeClient = await ensureConnected("background");
+        activeClient = await ensureConnected();
       } catch (error) {
         settleOutboxRequest(request.requestId, "failed", { code: "session_unavailable", detail: getErrorMessage(error) });
         return;
@@ -1649,8 +1649,8 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
         return;
       }
       reconnectAttempt += 1;
-      void ensureConnected("background").catch(() => {
-        // ensureConnected("background") already queued the next retry.
+      void ensureConnected().catch(() => {
+        // ensureConnected() already queued the next retry.
       });
     }, getReconnectDelayMs());
   }
@@ -1666,7 +1666,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       timestamp: Date.now(),
     });
   }
-  async function ensureConnected(reason: "startup" | "background" | "tool" | "overlay"): Promise<IntercomClient> {
+  async function ensureConnected(): Promise<IntercomClient> {
     if (!config.enabled) {
       throw new Error("Intercom disabled");
     }
@@ -1689,7 +1689,6 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       const nextClient = new IntercomClient();
       client = nextClient;
       attachClientHandlers(nextClient);
-      let retryAfterFailure = false;
       try {
         await spawnBrokerIfNeeded(config.brokerCommand, config.brokerArgs);
         await nextClient.connect(buildRegistration(), currentIntercomSessionId ?? currentSessionId);
@@ -1708,15 +1707,16 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
         if (error instanceof IntercomSessionHeldError) {
           reportSessionHeld(contextAtStart, generationAtStart, error);
         }
-        retryAfterFailure = reason === "background";
         throw toError(error);
       } finally {
         if (reconnectPromise === nextReconnectPromise) {
           reconnectPromise = null;
           reconnectPromiseGeneration = null;
         }
-        // scheduleReconnect() skips while reconnectPromise is set, so queue the retry only after clearing it.
-        if (retryAfterFailure && getLiveContext(contextAtStart, generationAtStart)) {
+        // scheduleReconnect() skips while reconnectPromise is set, so queue the retry only after
+        // clearing it. Every failed connect queues one: a tool-triggered failure used to leave the
+        // session dark until its next intercom call, which makes a live broker read as a dead one.
+        if (!client?.isConnected() && getLiveContext(contextAtStart, generationAtStart)) {
           scheduleReconnect();
         }
       }
@@ -2174,11 +2174,8 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       if (!getLiveContext(ctx, startupGeneration)) {
         return;
       }
-      void ensureConnected("startup").catch(() => {
-        if (!getLiveContext(ctx, startupGeneration)) {
-          return;
-        }
-        scheduleReconnect();
+      void ensureConnected().catch(() => {
+        // ensureConnected() already queued the next retry.
       });
     }, 0);
   }
@@ -2214,7 +2211,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       let activeClient: IntercomClient;
       let target: string;
       try {
-        activeClient = await ensureConnected("background");
+        activeClient = await ensureConnected();
         target = (await resolveSessionTarget(activeClient, parsed.to))?.id ?? parsed.to;
       } catch (error) {
         if (!relayStillLive()) return;
@@ -2487,7 +2484,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
 
         let connectedClient: IntercomClient;
         try {
-          connectedClient = await ensureConnected("tool");
+          connectedClient = await ensureConnected();
         } catch (error) {
           return {
             content: [{ type: "text", text: `Intercom not connected: ${getErrorMessage(error)}` }],
@@ -2766,7 +2763,7 @@ Usage:
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       let connectedClient: IntercomClient;
       try {
-        connectedClient = await ensureConnected("tool");
+        connectedClient = await ensureConnected();
       } catch (error) {
         return {
           content: [{ type: "text", text: `Intercom not connected: ${getErrorMessage(error)}` }],
@@ -3219,7 +3216,7 @@ Usage:
     if (!liveContext) return;
     let contactClient: IntercomClient;
     try {
-      contactClient = await ensureConnected("tool");
+      contactClient = await ensureConnected();
     } catch (error) {
       notifyIfLive(ctx, `Intercom unavailable: ${getErrorMessage(error)}`, "error", commandGeneration);
       return;
@@ -3318,12 +3315,8 @@ Usage:
     await previousClient?.disconnect().catch(() => undefined);
     if (!getLiveContext(liveContext, commandGeneration)) return;
     try {
-      await ensureConnected("background");
+      await ensureConnected();
     } catch (error) {
-      if (getLiveContext(liveContext, commandGeneration)) {
-        // A tool connect that started during the switch may own this failed attempt, and it does not retry.
-        scheduleReconnect();
-      }
       notifyCommand(liveContext, `Switched to intercom pool ${requested}, but intercom is unavailable: ${getErrorMessage(error)}. Retrying in the background.`, "warning", commandGeneration);
       return;
     }
@@ -3353,7 +3346,7 @@ Usage:
   async function openHandoverPicker(ctx: ExtensionContext, generation: number, preselectSessionId?: string): Promise<void> {
     let pickerClient: IntercomClient;
     try {
-      pickerClient = await ensureConnected("tool");
+      pickerClient = await ensureConnected();
     } catch (error) {
       notifyIfLive(ctx, `Intercom unavailable: ${getErrorMessage(error)}`, "error", generation);
       return;
@@ -3412,7 +3405,7 @@ Usage:
   ): Promise<void> {
     let handoverClient: IntercomClient;
     try {
-      handoverClient = await ensureConnected("tool");
+      handoverClient = await ensureConnected();
     } catch (error) {
       notifyIfLive(ctx, `Intercom unavailable: ${getErrorMessage(error)}`, "error", generation);
       return;
@@ -3446,7 +3439,7 @@ Usage:
     }
 
     try {
-      handoverClient = await ensureConnected("tool");
+      handoverClient = await ensureConnected();
     } catch (error) {
       notifyIfLive(ctx, `Intercom unavailable: ${getErrorMessage(error)}`, "error", generation);
       return;
@@ -3463,7 +3456,7 @@ Usage:
 
     let overlayClient: IntercomClient;
     try {
-      overlayClient = await ensureConnected("overlay");
+      overlayClient = await ensureConnected();
     } catch (error) {
       notifyIfLive(ctx, `Intercom unavailable: ${getErrorMessage(error)}`, "error", overlayGeneration);
       return;
@@ -3505,7 +3498,7 @@ Usage:
     const selectedSession = selection.session;
 
     try {
-      overlayClient = await ensureConnected("overlay");
+      overlayClient = await ensureConnected();
     } catch (error) {
       notifyIfLive(ctx, `Intercom unavailable: ${getErrorMessage(error)}`, "error", overlayGeneration);
       return;
