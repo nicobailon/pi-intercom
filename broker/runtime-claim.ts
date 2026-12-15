@@ -6,13 +6,15 @@ export async function assertNoLiveBroker(
   pidPath: string,
   resolveTarget: () => BrokerConnectTarget = getBrokerConnectTarget,
 ): Promise<void> {
-  let pid: number;
+  // A missing or unreadable pid file does not show that no broker runs: a broker that exited
+  // may have removed the live broker's file. Only the endpoint decides.
+  let pid: number | undefined;
   try {
-    pid = Number.parseInt(readFileSync(pidPath, "utf8").trim(), 10);
+    const recorded = Number.parseInt(readFileSync(pidPath, "utf8").trim(), 10);
+    if (Number.isSafeInteger(recorded) && recorded > 0) pid = recorded;
   } catch {
-    return;
+    // Probe the endpoint below.
   }
-  if (!Number.isSafeInteger(pid) || pid <= 0) return;
 
   let target: BrokerConnectTarget;
   try {
@@ -25,5 +27,5 @@ export async function assertNoLiveBroker(
   // belong to another pid namespace, so only the endpoint decides.
   // One that holds the endpoint without answering is treated as a wedged broker and left alone.
   if (await probeBrokerEndpoint(target) === "absent") return;
-  throw new Error(`Refusing to replace live intercom broker process ${pid}`);
+  throw new Error(`Refusing to replace live intercom broker process ${pid ?? "(unrecorded)"}`);
 }
