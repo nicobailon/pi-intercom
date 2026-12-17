@@ -3314,7 +3314,7 @@ test("busy interactive sessions steer top-level asks without aborting", { concur
     assert.equal(abortCount, 0);
     assert.equal(harness.sentMessages.length, 1);
     assert.equal(harness.sentMessages[0]?.message.customType, "intercom_message");
-    assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
+    assert.equal(harness.sentMessages[0]?.options?.triggerTurn, false);
     assert.match(harness.sentMessages[0]?.message.content ?? "", /Can you respond after your current turn/);
     assert.match(harness.sentMessages[0]?.message.content ?? "", /replyTo: "interactive-busy-\\"ask"/);
 
@@ -3378,6 +3378,24 @@ test("on Pi 1.2.0 and newer, idle sessions wake through triggerTurn without a wa
     await waitForCondition(() => harness.sentMessages.length === 1, "injected message");
     assert.deepEqual(harness.sentMessages[0]?.options, { triggerTurn: true });
     assert.deepEqual(harness.userMessages, []);
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    await cleanup();
+  }
+});
+
+test("Pi before 0.87 keeps steering a busy message: it has no agent_before_settle", { concurrency: false }, async () => {
+  const { default: piIntercomExtension } = await import("./index.ts");
+  const { planner, cleanup } = await setupClients();
+  const harness = createExtensionHarness("old-pi-worker", { hasUI: true, isIdle: () => false, sessionId: "session-old-pi-worker" });
+  try {
+    piIntercomExtension(harness.pi as never, "0.86.0");
+    await harness.emitLifecycle("session_start");
+    const worker = await waitForSessionByName(planner, "old-pi-worker");
+    await harness.emitLifecycle("agent_start");
+    assert.equal((await planner.send(worker.id, { text: "busy on old Pi" })).delivered, true);
+    await waitForCondition(() => harness.sentMessages.length === 1, "busy message");
+    assert.deepEqual(harness.sentMessages[0]?.options, { deliverAs: "steer" });
   } finally {
     await harness.emitLifecycle("session_shutdown");
     await cleanup();
@@ -3525,8 +3543,8 @@ test("busy interactive sessions steer same-sender messages in sequence order", {
     assert.equal(harness.sentMessages.length, 2);
     assert.match(harness.sentMessages[0]?.message.content ?? "", /First steered message/);
     assert.match(harness.sentMessages[1]?.message.content ?? "", /Second steered message/);
-    assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
-    assert.equal(harness.sentMessages[1]?.options?.deliverAs, "steer");
+    assert.equal(harness.sentMessages[0]?.options?.triggerTurn, false);
+    assert.equal(harness.sentMessages[1]?.options?.triggerTurn, false);
 
     idle = true;
     await harness.emitLifecycle("agent_end");
@@ -3679,7 +3697,7 @@ test("held inbound messages steer when an agent run is busy after compaction", {
     assert.equal(harness.sentMessages.length, 0);
     await harness.emitLifecycle("agent_start");
     assert.equal(harness.sentMessages.length, 1);
-    assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
+    assert.equal(harness.sentMessages[0]?.options?.triggerTurn, false);
   } finally {
     await harness.emitLifecycle("session_shutdown");
     await cleanup();
@@ -3769,7 +3787,7 @@ test("explicit cancel acknowledges that a steered inbound message may already be
     assert.equal((await planner.send(worker.id, { messageId: "cancel-steered", text: "Cancel after steering", expectsReply: true })).delivered, true);
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(harness.sentMessages.length, 1);
-    assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
+    assert.equal(harness.sentMessages[0]?.options?.triggerTurn, false);
     assert.equal((await planner.cancelMessage("cancel-steered")).delivered, true);
     await new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -3812,7 +3830,7 @@ test("intercom cancel action requests cancellation for a sent message", { concur
     assert.notEqual(messageId, "undefined");
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(receiverHarness.sentMessages.length, 1);
-    assert.equal(receiverHarness.sentMessages[0]?.options?.deliverAs, "steer");
+    assert.equal(receiverHarness.sentMessages[0]?.options?.triggerTurn, false);
 
     const cancelResult = await intercomTool.execute("cancel-message", { action: "cancel", messageId }, new AbortController().signal, undefined, senderHarness.ctx);
     assert.equal(cancelResult.details?.delivered, true);
@@ -3859,8 +3877,8 @@ test("same-sender supersede reports an already-steered inbound message", { concu
     assert.equal(harness.sentMessages.length, 2);
     assert.match(harness.sentMessages[0]?.message.content ?? "", /Old steered message/);
     assert.match(harness.sentMessages[1]?.message.content ?? "", /Replacement message/);
-    assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
-    assert.equal(harness.sentMessages[1]?.options?.deliverAs, "steer");
+    assert.equal(harness.sentMessages[0]?.options?.triggerTurn, false);
+    assert.equal(harness.sentMessages[1]?.options?.triggerTurn, false);
     const details = harness.sentMessages[1]?.message.details as { message?: Message } | undefined;
     assert.equal(details?.message?.supersedes, "superseded-message");
 
@@ -3940,7 +3958,7 @@ test("replied steered asks are not injected again after the current turn", { con
     })).delivered, true);
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(harness.sentMessages.length, 1);
-    assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
+    assert.equal(harness.sentMessages[0]?.options?.triggerTurn, false);
 
     const intercomTool = harness.tools.find((tool) => tool.name === "intercom")!;
     const result = await intercomTool.execute("reply-while-busy", {
@@ -4050,7 +4068,7 @@ test("steered inbound messages are not reinjected after shutdown", { concurrency
     assert.equal(delivered.delivered, true);
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(harness.sentMessages.length, 1);
-    assert.equal(harness.sentMessages[0]?.options?.deliverAs, "steer");
+    assert.equal(harness.sentMessages[0]?.options?.triggerTurn, false);
 
     await harness.emitLifecycle("session_shutdown");
     idle = true;
