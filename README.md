@@ -498,7 +498,7 @@ Create `~/.pi/agent/intercom/config.json`:
 | `brokerArgs` | `["--no-install", "tsx"]` | Advanced trusted arguments passed to custom `brokerCommand` before the broker script path |
 | `confirmSend` | false | Show a confirmation dialog before ordinary or inferred sends from an interactive session with UI; caller-supplied `replyTo` skips it |
 | `inboundTrigger` | `"always"` | Auto-trigger policy for inbound broker messages: `"always"`, `"replies"`, or `"never"`. Local in-process subagent relay events still trigger the addressed session. |
-| `noWakeDelayMs` | unset | Milliseconds an idle session waits before a `noWake` message starts a turn anyway, unless a turn has read it by then. Unset: a `noWake` message never starts a turn. Messages that arrive while it waits share one wake |
+| `noWakeDelayMs` | unset | Milliseconds an idle session waits before a `noWake` message starts a turn anyway, unless a turn has read it by then. Unset: a `noWake` message never starts a turn. Messages that arrive while it waits share one wake. `inboundTrigger` still applies: a message that would not start a turn without `noWake` gets no late wake |
 | `busyDelivery` | `"steer"` | `"steer"` promptly steers peers into active interactive runs. Opt into `"human-first"` to hold peers until a turn boundary with no pending human input; one held peer is released per turn. Busy non-UI sessions ignore it. |
 | `enabled` | true | Enable/disable intercom entirely |
 | `replyHint` | true | Include reply instruction in incoming messages |
