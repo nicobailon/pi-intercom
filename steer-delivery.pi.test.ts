@@ -421,3 +421,24 @@ test("noWakeDelayMs: a delay that ends during compaction wakes the session after
     await worker.shutdown().finally(() => fixture.cleanup());
   }
 });
+
+test("noWakeDelayMs: inboundTrigger never still keeps a noWake message from starting a turn", { concurrency: false }, async () => {
+  const configFile = path.join(runtimeAgentDir, "intercom", "config.json");
+  writeFileSync(configFile, JSON.stringify({ noWakeDelayMs: 150, inboundTrigger: "never" }));
+  const fixture = await setupFixture();
+  try {
+    const worker = await fixture.createWorker("quiet-never-worker");
+    try {
+      const target = await fixture.waitForSession("quiet-never-worker");
+      assert.equal((await fixture.planner.send(target.id, { messageId: "quiet-n", text: "fyi, never wake", noWake: true })).delivered, true);
+      await fixture.waitForReceipt("quiet-n", "injected");
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal(worker.modelCalls(), 0, "the receiver's inboundTrigger wins over the delay");
+    } finally {
+      await worker.shutdown();
+    }
+  } finally {
+    writeFileSync(configFile, JSON.stringify({ noWakeDelayMs: 150 }));
+    await fixture.cleanup();
+  }
+});

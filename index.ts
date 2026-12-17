@@ -1458,7 +1458,9 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
         : delivery === "steer" && busyWaitsForBoundary ? { triggerTurn: false }
         : { deliverAs: "steer" }
     );
-    if (delivery === "trigger" && !trigger && entry.message.noWake && config.noWakeDelayMs !== undefined) {
+    // Only a message that would have started a turn without noWake: inboundTrigger still applies.
+    if (delivery === "trigger" && !trigger && entry.message.noWake && config.noWakeDelayMs !== undefined
+      && shouldTriggerInboundMessage({ ...entry, message: { ...entry.message, noWake: false } }, forceTrigger)) {
       scheduleNoWakeWake(generation);
     }
     // Pi before 1.2.0 skips before_agent_start for sendMessage({ triggerTurn: true }) turns (pi#5581),
