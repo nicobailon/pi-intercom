@@ -111,7 +111,7 @@ interface PiWorker {
   shutdown: () => Promise<void>;
 }
 
-async function createPiWorker(name: string): Promise<PiWorker> {
+async function createPiWorker(name: string, piVersion?: string): Promise<PiWorker> {
   const agentDir = mkdtempSync(path.join(sharedHomeDir, `agent-${name}-`));
   const faux = fauxProvider({ provider: `faux-${name}` });
   const modelRuntime = await ModelRuntime.create({ authPath: path.join(agentDir, "auth.json"), modelsPath: null, refreshOnCreate: false });
@@ -149,7 +149,7 @@ async function createPiWorker(name: string): Promise<PiWorker> {
     noThemes: true,
     noContextFiles: true,
     extensionFactories: [
-      { name: "pi-intercom", factory: (pi) => piIntercomExtension(pi) },
+      { name: "pi-intercom", factory: (pi) => piVersion === undefined ? piIntercomExtension(pi) : piIntercomExtension(pi, piVersion) },
       {
         name: "priority-probe",
         factory: (pi) => {
@@ -206,7 +206,7 @@ async function createPiWorker(name: string): Promise<PiWorker> {
 
 interface Fixture {
   planner: InstanceType<typeof IntercomClient>;
-  createWorker: (name: string) => Promise<PiWorker>;
+  createWorker: (name: string, piVersion?: string) => Promise<PiWorker>;
   receipts: Map<string, string[]>;
   waitForReceipt: (messageId: string, status: string) => Promise<void>;
   waitForSession: (name: string) => Promise<SessionInfo>;
@@ -231,9 +231,9 @@ async function setupFixture(): Promise<Fixture> {
   });
   return {
     planner,
-    createWorker: async (name) => {
+    createWorker: async (name, piVersion) => {
       try {
-        return await createPiWorker(name);
+        return await createPiWorker(name, piVersion);
       } catch (error) {
         await planner.disconnect().catch(() => undefined);
         broker.kill("SIGTERM");
@@ -291,6 +291,8 @@ test("a peer message that reaches a busy receiver survives Esc and reaches the m
     await humanRun;
     await worker.waitForSettled(1);
     assert.ok(transcriptPeers(worker).some((text) => /peer before Esc/.test(text)), "the message is in the transcript after Esc");
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.equal(worker.modelCalls(), 1, "Esc gives control to the user: no turn starts");
 
     const next = worker.session.prompt("human task 2");
     await worker.waitForModelCall(2);
@@ -326,7 +328,7 @@ test("a peer message that lands as a busy run ends gets one more turn in that ru
   }
 });
 
-test("a peer message that lands as a run ends in a provider error waits for the next turn", { concurrency: false }, async () => {
+test("a peer message that lands as a run ends in a provider error wakes the idle session once", { concurrency: false }, async () => {
   const fixture = await setupFixture();
   const worker = await fixture.createWorker("error-worker");
   try {
@@ -337,17 +339,19 @@ test("a peer message that lands as a run ends in a provider error waits for the 
     await fixture.waitForReceipt("error-peer", "injected");
     worker.failNextModelCall();
     worker.releaseModel();
-    await waitFor(() => worker.settledCount() >= 1 || worker.modelCalls() >= 2, "the run to settle or retry");
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    assert.equal(worker.modelCalls(), 1, "no extra provider request after the error");
     await humanRun;
+    await worker.waitForSettled(1);
+    assert.equal(worker.modelCalls(), 1, "no retry inside the failed run");
     assert.ok(transcriptPeers(worker).some((text) => /peer before the error/.test(text)), "the message is in the transcript");
 
-    const next = worker.session.prompt("human task 2");
+    // The provider fails again: the message has had its one wake, so no loop follows.
+    worker.failNextModelCall();
     await worker.waitForModelCall(2);
-    assert.ok(worker.modelInputs.some((input) => /peer before the error/.test(input.text)), "the next turn reads it");
+    assert.ok(worker.modelInputs.some((input) => /peer before the error/.test(input.text)), "the wake reads it");
     worker.releaseModel();
-    await next;
+    await worker.waitForSettled(2);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.equal(worker.modelCalls(), 2, "one wake for the message, not one for each failure");
   } finally {
     await worker.shutdown().finally(() => fixture.cleanup());
   }
@@ -440,5 +444,47 @@ test("noWakeDelayMs: inboundTrigger never still keeps a noWake message from star
   } finally {
     writeFileSync(configFile, JSON.stringify({ noWakeDelayMs: 150 }));
     await fixture.cleanup();
+  }
+});
+
+test("noWakeDelayMs on Pi 1.2 and later: one hidden intercom_wake message starts the turn", { concurrency: false }, async () => {
+  const fixture = await setupFixture();
+  const worker = await fixture.createWorker("quiet-new-pi-worker", "1.10.0");
+  try {
+    const target = await fixture.waitForSession("quiet-new-pi-worker");
+    assert.equal((await fixture.planner.send(target.id, { messageId: "quiet-v", text: "fyi on new Pi", noWake: true })).delivered, true);
+    await fixture.waitForReceipt("quiet-v", "injected");
+    await worker.waitForModelCall(1);
+    assert.ok(worker.modelInputs.some((input) => /New intercom message above/.test(input.text)), `the hidden wake message starts the turn: ${JSON.stringify(worker.modelInputs)}`);
+    assert.ok(worker.modelInputs.some((input) => /fyi on new Pi/.test(input.text)));
+    const wakes = worker.session.sessionManager.getBranch().filter((entry: { type?: string; customType?: string }) => entry.type === "custom_message" && entry.customType === "intercom_wake");
+    assert.equal(wakes.length, 1);
+    assert.equal((wakes[0] as { display?: boolean }).display, false, "the wake does not show in the transcript");
+    worker.releaseModel();
+    await worker.waitForSettled(1);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(worker.modelCalls(), 1, "one wake");
+  } finally {
+    await worker.shutdown().finally(() => fixture.cleanup());
+  }
+});
+
+test("noWakeDelayMs: an unread noWake message still wakes the session after a reload", { concurrency: false }, async () => {
+  const fixture = await setupFixture();
+  const worker = await fixture.createWorker("quiet-reload-worker");
+  try {
+    const target = await fixture.waitForSession("quiet-reload-worker");
+    assert.equal((await fixture.planner.send(target.id, { messageId: "quiet-r", text: "fyi before reload", noWake: true })).delivered, true);
+    await fixture.waitForReceipt("quiet-r", "injected");
+    // /reload replaces the extension runtime before the delay ends; the timer of the old runtime is gone.
+    await worker.session.extensionRunner.emit({ type: "session_start", reason: "reload" });
+    await worker.waitForModelCall(1);
+    assert.ok(worker.modelInputs.some((input) => /fyi before reload/.test(input.text)));
+    worker.releaseModel();
+    await worker.waitForSettled(1);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(worker.modelCalls(), 1, "one wake, not one from each runtime");
+  } finally {
+    await worker.shutdown().finally(() => fixture.cleanup());
   }
 });
