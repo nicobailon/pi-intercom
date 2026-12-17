@@ -43,7 +43,13 @@ const {
   ModelRuntime,
   SessionManager,
   SettingsManager,
+  VERSION: PI_VERSION,
 } = await import("@earendil-works/pi-coding-agent");
+// Pi 1.1.0 added agent_settled.aborted; older Pi cannot tell a cancelled retry from a failed one.
+const settledTellsAbort = (() => {
+  const match = /^(\d+)\.(\d+)\./.exec(PI_VERSION);
+  return match !== null && (Number(match[1]) > 1 || (Number(match[1]) === 1 && Number(match[2]) >= 1));
+})();
 const { default: piIntercomExtension } = await import("./index.ts");
 
 type AgentSessionInstance = Awaited<ReturnType<typeof createAgentSession>>["session"];
@@ -106,12 +112,20 @@ interface PiWorker {
   modelCalls: () => number;
   waitForModelCall: (count: number) => Promise<void>;
   settledCount: () => number;
-  failNextModelCall: () => void;
+  failNextModelCall: (count?: number, errorMessage?: string) => void;
   waitForSettled: (count: number) => Promise<void>;
   shutdown: () => Promise<void>;
 }
 
-async function createPiWorker(name: string, piVersion?: string): Promise<PiWorker> {
+interface WorkerOptions {
+  piVersion?: string;
+  retry?: { enabled: boolean; maxRetries?: number; baseDelayMs?: number };
+  /** An extension that loads before pi-intercom, so its handlers run first. */
+  before?: (pi: Parameters<typeof piIntercomExtension>[0]) => void;
+}
+
+async function createPiWorker(name: string, options: WorkerOptions = {}): Promise<PiWorker> {
+  const { piVersion } = options;
   const agentDir = mkdtempSync(path.join(sharedHomeDir, `agent-${name}-`));
   const faux = fauxProvider({ provider: `faux-${name}` });
   const modelRuntime = await ModelRuntime.create({ authPath: path.join(agentDir, "auth.json"), modelsPath: null, refreshOnCreate: false });
@@ -122,8 +136,8 @@ async function createPiWorker(name: string, piVersion?: string): Promise<PiWorke
   const releases: Array<() => void> = [];
   let modelCallCount = 0;
   let settledCount = 0;
-  let failNext = false;
-  faux.setResponses(Array.from({ length: 8 }, (_, index) => async (context) => {
+  let failures: string[] = [];
+  faux.setResponses(Array.from({ length: 16 }, (_, index) => async (context) => {
     for (const message of context.messages) {
       if (message.role !== "user" && message.role !== "custom") continue;
       const text = contextText(message);
@@ -133,10 +147,8 @@ async function createPiWorker(name: string, piVersion?: string): Promise<PiWorke
     }
     modelCallCount += 1;
     await new Promise<void>((resolve) => releases.push(resolve));
-    if (failNext) {
-      failNext = false;
-      return fauxAssistantMessage("", { stopReason: "error", errorMessage: "provider failed" });
-    }
+    const failure = failures.shift();
+    if (failure !== undefined) return fauxAssistantMessage("", { stopReason: "error", errorMessage: failure });
     return fauxAssistantMessage(`response ${index + 1}`);
   }));
 
@@ -149,6 +161,7 @@ async function createPiWorker(name: string, piVersion?: string): Promise<PiWorke
     noThemes: true,
     noContextFiles: true,
     extensionFactories: [
+      ...(options.before ? [{ name: "before-probe", factory: options.before }] : []),
       { name: "pi-intercom", factory: (pi) => piVersion === undefined ? piIntercomExtension(pi) : piIntercomExtension(pi, piVersion) },
       {
         name: "priority-probe",
@@ -170,7 +183,7 @@ async function createPiWorker(name: string, piVersion?: string): Promise<PiWorke
     noTools: "builtin",
     sessionManager: SessionManager.inMemory(repoDir),
     // keepRecentTokens: 1 lets a manual compaction run on a short test session.
-    settingsManager: SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 1 }, retry: { enabled: false } }),
+    settingsManager: SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 1 }, retry: options.retry ?? { enabled: false } }),
   });
   await session.bindExtensions({
     mode: "tui",
@@ -192,7 +205,7 @@ async function createPiWorker(name: string, piVersion?: string): Promise<PiWorke
     modelCalls: () => modelCallCount,
     waitForModelCall: (count) => waitFor(() => modelCallCount >= count && releases.length > 0, `model call ${count}`),
     settledCount: () => settledCount,
-    failNextModelCall: () => { failNext = true; },
+    failNextModelCall: (count = 1, errorMessage = "provider failed") => { failures = Array.from({ length: count }, () => errorMessage); },
     waitForSettled: (count) => waitFor(() => settledCount >= count, `agent_settled #${count}`),
     shutdown: async () => {
       // Unblock any scripted model call so abort() can reach idle.
@@ -206,7 +219,7 @@ async function createPiWorker(name: string, piVersion?: string): Promise<PiWorke
 
 interface Fixture {
   planner: InstanceType<typeof IntercomClient>;
-  createWorker: (name: string, piVersion?: string) => Promise<PiWorker>;
+  createWorker: (name: string, options?: WorkerOptions) => Promise<PiWorker>;
   receipts: Map<string, string[]>;
   waitForReceipt: (messageId: string, status: string) => Promise<void>;
   waitForSession: (name: string) => Promise<SessionInfo>;
@@ -231,9 +244,9 @@ async function setupFixture(): Promise<Fixture> {
   });
   return {
     planner,
-    createWorker: async (name, piVersion) => {
+    createWorker: async (name, options) => {
       try {
-        return await createPiWorker(name, piVersion);
+        return await createPiWorker(name, options);
       } catch (error) {
         await planner.disconnect().catch(() => undefined);
         broker.kill("SIGTERM");
@@ -449,7 +462,7 @@ test("noWakeDelayMs: inboundTrigger never still keeps a noWake message from star
 
 test("noWakeDelayMs on Pi 1.2 and later: one hidden intercom_wake message starts the turn", { concurrency: false }, async () => {
   const fixture = await setupFixture();
-  const worker = await fixture.createWorker("quiet-new-pi-worker", "1.10.0");
+  const worker = await fixture.createWorker("quiet-new-pi-worker", { piVersion: "1.10.0" });
   try {
     const target = await fixture.waitForSession("quiet-new-pi-worker");
     assert.equal((await fixture.planner.send(target.id, { messageId: "quiet-v", text: "fyi on new Pi", noWake: true })).delivered, true);
@@ -484,6 +497,129 @@ test("noWakeDelayMs: an unread noWake message still wakes the session after a re
     await worker.waitForSettled(1);
     await new Promise((resolve) => setTimeout(resolve, 400));
     assert.equal(worker.modelCalls(), 1, "one wake, not one from each runtime");
+  } finally {
+    await worker.shutdown().finally(() => fixture.cleanup());
+  }
+});
+
+test("a message that lands before Pi retries a provider error, and the retries fail, wakes the idle session once", { concurrency: false }, async () => {
+  const fixture = await setupFixture();
+  const worker = await fixture.createWorker("retry-worker", { retry: { enabled: true, maxRetries: 2, baseDelayMs: 10 } });
+  try {
+    const target = await fixture.waitForSession("retry-worker");
+    const humanRun = worker.session.prompt("human task 1");
+    await worker.waitForModelCall(1);
+    assert.equal((await fixture.planner.send(target.id, { messageId: "retry-peer", text: "peer before the retries" })).delivered, true);
+    await fixture.waitForReceipt("retry-peer", "injected");
+    worker.failNextModelCall(3, "503 service unavailable");
+    worker.releaseModel();
+    await worker.waitForModelCall(2);
+    worker.releaseModel();
+    await worker.waitForModelCall(3);
+    worker.releaseModel();
+    await humanRun;
+    await worker.waitForSettled(1);
+    await worker.waitForModelCall(4);
+    assert.ok(worker.modelInputs.some((input) => /peer before the retries/.test(input.text)), "the wake reads it");
+    worker.releaseModel();
+    await worker.waitForSettled(2);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.equal(worker.modelCalls(), 4, "one wake");
+  } finally {
+    await worker.shutdown().finally(() => fixture.cleanup());
+  }
+});
+
+test("Esc while Pi waits to retry a provider error starts no turn for a message that landed", { concurrency: false, skip: !settledTellsAbort && "Pi before 1.1 has no agent_settled.aborted" }, async () => {
+  const fixture = await setupFixture();
+  const worker = await fixture.createWorker("retry-esc-worker", { retry: { enabled: true, maxRetries: 2, baseDelayMs: 4000 } });
+  try {
+    const target = await fixture.waitForSession("retry-esc-worker");
+    const humanRun = worker.session.prompt("human task 1");
+    await worker.waitForModelCall(1);
+    assert.equal((await fixture.planner.send(target.id, { messageId: "retry-esc-peer", text: "peer before the retry wait" })).delivered, true);
+    await fixture.waitForReceipt("retry-esc-peer", "injected");
+    worker.failNextModelCall(1, "503 service unavailable");
+    worker.releaseModel();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    worker.session.clearQueue();
+    await worker.session.abort();
+    await humanRun;
+    await worker.waitForSettled(1);
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    assert.equal(worker.modelCalls(), 1, "Esc gives control to the user: no wake");
+    assert.ok(transcriptPeers(worker).some((text) => /peer before the retry wait/.test(text)), "the message is in the transcript");
+  } finally {
+    await worker.shutdown().finally(() => fixture.cleanup());
+  }
+});
+
+test("a sooner wake replaces a later one on the shared timer", { concurrency: false }, async () => {
+  const configFile = path.join(runtimeAgentDir, "intercom", "config.json");
+  writeFileSync(configFile, JSON.stringify({ noWakeDelayMs: 4000 }));
+  let holdSettled: (() => void) | undefined;
+  let settledHeld: (() => void) | undefined;
+  const held = new Promise<void>((resolve) => { settledHeld = resolve; });
+  const fixture = await setupFixture();
+  try {
+    // An extension before pi-intercom keeps agent_settled busy, so a noWake message lands in the idle window before
+    // pi-intercom asks for the provider error wake.
+    let first = true;
+    const worker = await fixture.createWorker("sooner-worker", {
+      before: (pi) => {
+        pi.on("agent_settled", async () => {
+          if (!first) return;
+          first = false;
+          await new Promise<void>((resolve) => {
+            holdSettled = resolve;
+            settledHeld?.();
+          });
+        });
+      },
+    });
+    try {
+      const target = await fixture.waitForSession("sooner-worker");
+      const humanRun = worker.session.prompt("human task 1");
+      await worker.waitForModelCall(1);
+      assert.equal((await fixture.planner.send(target.id, { messageId: "sooner-busy", text: "peer before the error" })).delivered, true);
+      await fixture.waitForReceipt("sooner-busy", "injected");
+      worker.failNextModelCall();
+      worker.releaseModel();
+      await held;
+      assert.equal((await fixture.planner.send(target.id, { messageId: "sooner-quiet", text: "fyi in the settle window", noWake: true })).delivered, true);
+      await fixture.waitForReceipt("sooner-quiet", "injected");
+      const released = Date.now();
+      holdSettled!();
+      await humanRun;
+      await worker.waitForModelCall(2);
+      assert.ok(Date.now() - released < 3000, "the 1 s error wake did not wait for the 4 s noWake timer");
+      worker.releaseModel();
+      await worker.waitForSettled(2);
+    } finally {
+      holdSettled?.();
+      await worker.shutdown();
+    }
+  } finally {
+    writeFileSync(configFile, JSON.stringify({ noWakeDelayMs: 150 }));
+    await fixture.cleanup();
+  }
+});
+
+test("noWakeDelayMs: after a reload, an old unread noWake message starts no turn", { concurrency: false }, async () => {
+  const fixture = await setupFixture();
+  const worker = await fixture.createWorker("quiet-old-worker");
+  try {
+    await fixture.waitForSession("quiet-old-worker");
+    // A noWake message from two hours ago that Esc or a busy run left unread.
+    const old = Date.now() - 2 * 60 * 60_000;
+    worker.session.sessionManager.appendCustomMessageEntry("intercom_message", "**From planner** fyi long ago", true, {
+      from: { id: "planner-id", name: "planner", cwd: repoDir, model: "test-model", pid: 1, startedAt: old, lastActivity: old },
+      message: { id: "quiet-old", timestamp: old, injectedAt: old, noWake: true, content: { text: "fyi long ago" } },
+      bodyText: "fyi long ago",
+    });
+    await worker.session.extensionRunner.emit({ type: "session_start", reason: "reload" });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    assert.equal(worker.modelCalls(), 0, "an old message does not start a turn hours later");
   } finally {
     await worker.shutdown().finally(() => fixture.cleanup());
   }

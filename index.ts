@@ -214,15 +214,25 @@ function hasUnreadIntercomMessage(context: { contextMessages?: readonly unknown[
 
 /** How long an idle session waits before a wake for a message that a run ending in a provider error left unread. */
 const PROVIDER_ERROR_WAKE_DELAY_MS = 1000;
+/** After a reload or restart, only a noWake message this recent gets its wake back. */
+const RESTART_WAKE_MAX_AGE_MS = 10 * 60_000;
 
-/** The intercom message entries on the session branch after the last assistant message entry, and that message's stop reason. */
+/**
+ * The intercom message entries on the session branch that no model reply has read: those after the last assistant
+ * message entry that is not a provider error (Pi keeps each failed attempt of a retry on the branch). Also the stop
+ * reason of the last assistant message entry.
+ */
 function unreadIntercomEntries(entries: readonly unknown[]): { lastStopReason: unknown; unread: Array<{ details?: unknown }> } {
-  const lastReply = entries.findLastIndex((entry) => {
-    const candidate = entry as { type?: unknown; message?: { role?: unknown } } | null;
-    return candidate?.type === "message" && candidate.message?.role === "assistant";
+  const reply = (entry: unknown) => {
+    const candidate = entry as { type?: unknown; message?: { role?: unknown; stopReason?: unknown } } | null;
+    return candidate?.type === "message" && candidate.message?.role === "assistant" ? candidate.message : undefined;
+  };
+  const lastStopReason = reply(entries.findLast((entry) => reply(entry) !== undefined))?.stopReason;
+  const lastRead = entries.findLastIndex((entry) => {
+    const message = reply(entry);
+    return message !== undefined && message.stopReason !== "error";
   });
-  const lastStopReason = lastReply >= 0 ? (entries[lastReply] as { message?: { stopReason?: unknown } }).message?.stopReason : undefined;
-  const unread = entries.slice(lastReply + 1).filter((entry) => {
+  const unread = entries.slice(lastRead + 1).filter((entry) => {
     const candidate = entry as { type?: unknown; customType?: unknown } | null;
     return candidate?.type === "custom_message" && candidate.customType === "intercom_message";
   }) as Array<{ details?: unknown }>;
@@ -784,6 +794,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
   const busyWaitsForBoundary = busyMessagesWaitForBoundary(piVersion);
   const config: IntercomConfig = loadConfig();
   let noWakeTimer: NodeJS.Timeout | null = null;
+  let noWakeDueAt = 0;
   // Messages that already had their wake after a run ended in a provider error.
   const errorWokenIds = new Set<string>();
   const askTimeoutMs = getAskTimeoutMs();
@@ -1499,7 +1510,10 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
   // a noWake message (noWakeDelayMs), or one that a run ending in a provider error left. Messages that come meanwhile
   // share the one wake.
   function scheduleIdleWake(generation: number, delayMs: number): void {
-    if (noWakeTimer) return;
+    // One timer: a wake due sooner replaces a later one.
+    if (noWakeTimer && noWakeDueAt <= Date.now() + delayMs) return;
+    clearNoWakeTimer();
+    noWakeDueAt = Date.now() + delayMs;
     noWakeTimer = setTimeout(() => {
       noWakeTimer = null;
       const ctx = getLiveContext(runtimeContext, generation);
@@ -1526,12 +1540,17 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     }, delayMs);
     noWakeTimer.unref();
   }
-  /** Whether the branch holds an unread noWake message that would have started a turn without noWake. */
+  /**
+   * Whether the branch holds a recent unread noWake message that would have started a turn without noWake. An old one
+   * (Esc or a busy run left it unread) does not start a turn hours later.
+   */
   function hasUnreadNoWakeToWake(ctx: ExtensionContext): boolean {
     try {
       return unreadIntercomEntries(ctx.sessionManager.getBranch()).unread.some((entry) => {
         const delivered = deliveredEntryOf(entry);
-        return delivered?.message.noWake === true && shouldTriggerInboundMessage({ ...delivered, message: { ...delivered.message, noWake: false } });
+        const injectedAt = delivered?.message.injectedAt;
+        return delivered?.message.noWake === true && typeof injectedAt === "number" && Date.now() - injectedAt <= RESTART_WAKE_MAX_AGE_MS
+          && shouldTriggerInboundMessage({ ...delivered, message: { ...delivered.message, noWake: false } });
       });
     } catch {
       // A replaced session: its messages went with it.
@@ -2465,8 +2484,9 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
   // agent_before_settle does not continue a run that ended in a provider error, so a message that Pi appended as it
   // ended (busyWaitsForBoundary) waits unread. Wake the idle session once for each such message, so a provider that
   // keeps failing cannot cause a loop.
-  pi.on("agent_settled", (_event, ctx) => {
-    if (!busyWaitsForBoundary || !getLiveContext(ctx)) return;
+  pi.on("agent_settled", (event, ctx) => {
+    // Esc, also during Pi's retry wait, gives control to the user (agent_settled.aborted, Pi 1.1.0 and later).
+    if (!busyWaitsForBoundary || (event as { aborted?: boolean }).aborted === true || !getLiveContext(ctx)) return;
     let found: ReturnType<typeof unreadIntercomEntries>;
     try {
       found = unreadIntercomEntries(ctx.sessionManager.getBranch());
