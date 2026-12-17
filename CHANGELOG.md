@@ -5,10 +5,10 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 ## [Unreleased]
 
 ### Fixed
-- A message that reached a busy interactive session was lost when the user pressed Escape, Alt+Up, or moved in the session tree before the next turn: Pi clears its steering queue there, and the message was in it. On Pi 0.87 and later a busy session now gets the message with `triggerTurn: false`, so Pi appends it at the next turn boundary or as the run ends, also after an abort, and a run that would end first takes one more turn (`agent_before_settle`) to read it. A run that ends in a provider error gets no such turn, so the idle session gets one wake for each such message a second later. Older Pi keeps the steering queue.
+- A message that reached a busy interactive session was lost when the user pressed Escape, Alt+Up, or moved in the session tree before the next turn: Pi clears its steering queue there, and the message was in it. On Pi 0.87 and later a busy session now gets the message with `triggerTurn: false`, so Pi appends it at the next turn boundary or as the run ends, also after an abort, and a run that would end first takes one more turn (`agent_before_settle`) to read it. A run that ends in a provider error, also after Pi's retries, gets no such turn, so the idle session gets one wake for each such message a second later, unless the user pressed Escape (Pi 1.1.0 and later). Older Pi keeps the steering queue.
 
 ### Added
-- `noWakeDelayMs` in `config.json`: a `noWake` message that an idle session took without a turn starts one after that many milliseconds, unless a turn has read it by then. `inboundTrigger` still applies. A reload or restart keeps the wake for a message that is still unread. Unset keeps today's behavior.
+- `noWakeDelayMs` in `config.json`: a `noWake` message that an idle session took without a turn starts one after that many milliseconds, unless a turn has read it by then. `inboundTrigger` still applies. A reload or restart keeps the wake for a message from the last 10 minutes that is still unread. Unset keeps today's behavior.
 
 ## [0.19.0] - 2026-11-23
 
