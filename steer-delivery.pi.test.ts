@@ -169,7 +169,8 @@ async function createPiWorker(name: string): Promise<PiWorker> {
     resourceLoader: loader,
     noTools: "builtin",
     sessionManager: SessionManager.inMemory(repoDir),
-    settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } }),
+    // keepRecentTokens: 1 lets a manual compaction run on a short test session.
+    settingsManager: SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 1 }, retry: { enabled: false } }),
   });
   await session.bindExtensions({
     mode: "tui",
@@ -387,6 +388,35 @@ test("noWakeDelayMs: a turn that starts first reads the noWake message, and no e
     await worker.waitForSettled(1);
     await new Promise((resolve) => setTimeout(resolve, 400));
     assert.equal(worker.modelCalls(), 1, "the human turn read it; no wake after the delay");
+  } finally {
+    await worker.shutdown().finally(() => fixture.cleanup());
+  }
+});
+
+test("noWakeDelayMs: a delay that ends during compaction wakes the session after it", { concurrency: false }, async () => {
+  const fixture = await setupFixture();
+  const worker = await fixture.createWorker("quiet-compact-worker");
+  try {
+    const target = await fixture.waitForSession("quiet-compact-worker");
+    const humanRun = worker.session.prompt("human task");
+    await worker.waitForModelCall(1);
+    worker.releaseModel();
+    await humanRun;
+    await worker.waitForSettled(1);
+
+    assert.equal((await fixture.planner.send(target.id, { messageId: "quiet-c", text: "fyi during compaction", noWake: true })).delivered, true);
+    await fixture.waitForReceipt("quiet-c", "injected");
+    const compaction = worker.session.compact().catch((error: unknown) => error);
+    await worker.waitForModelCall(2);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(worker.modelCalls(), 2, "no wake while compaction runs");
+    worker.releaseModel();
+    const compactionResult = await compaction;
+    assert.ok(!(compactionResult instanceof Error), String(compactionResult));
+    await worker.waitForModelCall(3);
+    assert.ok(worker.modelInputs.some((input) => /New intercom message above/.test(input.text)), "the delayed wake started the turn");
+    worker.releaseModel();
+    await worker.waitForSettled(2);
   } finally {
     await worker.shutdown().finally(() => fixture.cleanup());
   }

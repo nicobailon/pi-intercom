@@ -206,7 +206,7 @@ function isIntercomContextMessage(message: unknown): boolean {
  * Whether an intercom message waits for the model to read it: it comes after the last assistant message in the
  * context, or Pi has not appended it yet.
  */
-export function hasUnreadIntercomMessage(context: { contextMessages?: readonly unknown[]; pendingMessages?: readonly unknown[] }): boolean {
+function hasUnreadIntercomMessage(context: { contextMessages?: readonly unknown[]; pendingMessages?: readonly unknown[] }): boolean {
   const messages = context.contextMessages ?? [];
   const lastReply = messages.findLastIndex((message) => (message as { role?: unknown } | null)?.role === "assistant");
   return messages.slice(lastReply + 1).some(isIntercomContextMessage) || (context.pendingMessages ?? []).some(isIntercomContextMessage);
@@ -1480,7 +1480,12 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     noWakeTimer = setTimeout(() => {
       noWakeTimer = null;
       const ctx = getLiveContext(runtimeContext, generation);
-      if (!ctx || !ctx.isIdle() || isIdleWakePending(ctx.sessionManager)) return;
+      if (!ctx) return;
+      // Busy without a run (compaction), or another wake on its way: look again later. A run start clears the timer.
+      if (!ctx.isIdle() || isIdleWakePending(ctx.sessionManager)) {
+        scheduleNoWakeWake(generation);
+        return;
+      }
       let unread = false;
       try {
         unread = branchHasUnreadIntercomMessage(ctx.sessionManager.getBranch());
