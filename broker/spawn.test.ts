@@ -1,15 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { getIntercomDirPath } from "./paths.ts";
+import { getIntercomDirPath, INTERCOM_PROTOCOL_NAME, INTERCOM_PROTOCOL_VERSION } from "./paths.ts";
+import { writeMessage } from "./framing.ts";
 import {
   getBrokerLaunchSpec,
   getBrokerSpawnOptions,
   getTsxLoaderPath,
   isBrokerHealthOkMessage,
+  probeBrokerEndpoint,
 } from "./spawn.ts";
 
 test("getTsxLoaderPath resolves the tsx loader via module resolution", () => {
@@ -141,4 +144,73 @@ test("isBrokerHealthOkMessage requires the intercom protocol marker", () => {
   assert.equal(isBrokerHealthOkMessage({ type: "health_ok", requestId: "req-1" }, "req-1"), false);
   assert.equal(isBrokerHealthOkMessage({ type: "health_ok", requestId: "req-2", protocol: "pi-intercom", version: 1 }, "req-1"), false);
   assert.equal(isBrokerHealthOkMessage("ok", "req-1"), false);
+});
+
+// On win32 the broker endpoint is a named pipe derived from the agent dir, not this socket path.
+test("does not spawn a broker while a live one holds the endpoint without answering", { skip: process.platform === "win32" }, async () => {
+  // A short runtime path: a unix socket address is limited to ~100 bytes.
+  const root = mkdtempSync("/tmp/piic-silent-");
+  const extensionDir = path.join(root, "pi-intercom");
+  const brokerDir = path.join(extensionDir, "broker");
+  const markerPath = path.join(root, "spawn-attempted");
+  const fakeTsxLoader = path.join(extensionDir, "node_modules", "tsx", "dist", "loader.mjs");
+  const agentDir = path.join(root, "a");
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  let server: net.Server | undefined;
+
+  try {
+    mkdirSync(brokerDir, { recursive: true });
+    mkdirSync(path.dirname(fakeTsxLoader), { recursive: true });
+    mkdirSync(path.join(agentDir, "intercom"), { recursive: true });
+    writeFileSync(path.join(extensionDir, "package.json"), JSON.stringify({ type: "module" }));
+    // A spawn would run this loader; the marker proves the spawn attempt, not the exit.
+    writeFileSync(fakeTsxLoader, `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(markerPath)}, "spawned");\nprocess.exit(1);\n`);
+
+    const sourceDir = path.dirname(fileURLToPath(import.meta.url));
+    for (const fileName of ["spawn.ts", "framing.ts", "paths.ts"]) {
+      cpSync(path.join(sourceDir, fileName), path.join(brokerDir, fileName));
+    }
+
+    // A broker that accepts connections and never answers, with a live pid record beside it.
+    const socketPath = getIntercomDirPath(agentDir) + path.sep + "broker.sock";
+    server = net.createServer((socket) => { socket.on("data", () => { /* silent */ }); });
+    await new Promise<void>((resolve) => server!.listen(socketPath, () => resolve()));
+    writeFileSync(path.join(agentDir, "intercom", "broker.pid"), `${process.pid}\n`);
+
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    const moduleUrl = `${pathToFileURL(path.join(brokerDir, "spawn.ts")).href}?case=${Date.now()}`;
+    const imported = await import(moduleUrl) as typeof import("./spawn.ts");
+
+    const outcome = await imported.spawnBrokerIfNeeded("npx", ["--no-install", "tsx"]).then(() => "resolved", (error: Error) => error.message);
+    assert.equal(existsSync(markerPath), false, "no broker may be spawned over a live one");
+    assert.equal(outcome, "resolved");
+  } finally {
+    server?.close();
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("waits out a scheduling stall before calling a live broker unresponsive", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "piic-late-"));
+  const endpoint = process.platform === "win32"
+    ? `\\\\.\\pipe\\pi-intercom-test-${path.basename(root)}`
+    : path.join(root, "broker.sock");
+  const server = net.createServer((socket) => {
+    socket.on("data", (data) => {
+      const length = data.readUInt32BE(0);
+      const request = JSON.parse(data.subarray(4, 4 + length).toString("utf-8"));
+      // Answer later than one scheduling stall, inside the probe deadline.
+      setTimeout(() => writeMessage(socket, { type: "health_ok", requestId: request.requestId, protocol: INTERCOM_PROTOCOL_NAME, version: INTERCOM_PROTOCOL_VERSION }), 1200);
+    });
+  });
+
+  try {
+    await new Promise<void>((resolve) => server.listen(endpoint, () => resolve()));
+    assert.equal(await probeBrokerEndpoint(endpoint), "broker");
+  } finally {
+    server.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

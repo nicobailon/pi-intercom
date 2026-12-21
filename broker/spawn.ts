@@ -20,7 +20,6 @@ import {
 
 const INTERCOM_DIR = getIntercomDirPath();
 const EXTENSION_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
-const BROKER_PID = join(INTERCOM_DIR, "broker.pid");
 const BROKER_SPAWN_LOCK = join(INTERCOM_DIR, "broker.spawn.lock");
 const BROKER_STARTUP_STDERR_LIMIT = 4_000;
 
@@ -130,7 +129,11 @@ function toError(error: unknown): Error {
 export async function spawnBrokerIfNeeded(brokerCommand: string, brokerArgs: string[]): Promise<void> {
   ensureIntercomRuntimeDir(INTERCOM_DIR);
 
-  if (await isBrokerRunning()) {
+  // Only an absent endpoint may be replaced. A broker that holds the endpoint but does not
+  // answer within the probe deadline is wedged, not absent: spawning over it makes the child
+  // refuse ("Refusing to replace live intercom broker process …") and hands the caller an
+  // error about a broker that never exited.
+  if (await brokerEndpointState() !== "absent") {
     return;
   }
 
@@ -141,7 +144,7 @@ export async function spawnBrokerIfNeeded(brokerCommand: string, brokerArgs: str
   }
 
   try {
-    if (await isBrokerRunning()) {
+    if (await brokerEndpointState() !== "absent") {
       return;
     }
 
@@ -199,24 +202,6 @@ export async function spawnBrokerIfNeeded(brokerCommand: string, brokerArgs: str
   }
 }
 
-async function isBrokerRunning(): Promise<boolean> {
-  if (await checkSocketConnectable()) {
-    return true;
-  }
-
-  if (!existsSync(BROKER_PID)) return false;
-
-  try {
-    const pid = parseInt(readFileSync(BROKER_PID, "utf-8").trim(), 10);
-    if (!Number.isFinite(pid)) return false;
-    process.kill(pid, 0);
-    return checkSocketConnectable();
-  } catch {
-    // Missing or unreadable PID state means there is no live broker to reuse.
-    return false;
-  }
-}
-
 function connectToBrokerTarget(target: BrokerConnectTarget): net.Socket {
   return typeof target === "string"
     ? net.connect(target)
@@ -225,9 +210,22 @@ function connectToBrokerTarget(target: BrokerConnectTarget): net.Socket {
 
 type EndpointState = "broker" | "absent" | "unresponsive";
 
+/** The runtime endpoint's state; an unusable runtime path leaves nothing to reuse. */
+async function brokerEndpointState(): Promise<EndpointState> {
+  try {
+    return await probeBrokerEndpoint(getBrokerConnectTarget());
+  } catch {
+    return "absent";
+  }
+}
+
+// Longer than one scheduling stall on a loaded machine, so a live broker is not called unresponsive.
+const BROKER_PROBE_TIMEOUT_MS = 3_000;
+
 /**
  * "absent": nothing listens, or whatever owns the endpoint closed or answered without a broker
- * health reply. "unresponsive": connected but silent for 1s, or failed in an unexpected way.
+ * health reply. "unresponsive": connected but silent for the probe deadline, or failed in an
+ * unexpected way.
  */
 export function probeBrokerEndpoint(target: BrokerConnectTarget): Promise<EndpointState> {
   return new Promise((resolve) => {
@@ -252,18 +250,8 @@ export function probeBrokerEndpoint(target: BrokerConnectTarget): Promise<Endpoi
       finish(code === "ENOENT" || code === "ECONNREFUSED" ? "absent" : "unresponsive");
     });
     socket.on("close", () => finish("absent"));
-    const timeout = setTimeout(() => finish("unresponsive"), 1000);
+    const timeout = setTimeout(() => finish("unresponsive"), BROKER_PROBE_TIMEOUT_MS);
   });
-}
-
-async function checkSocketConnectable(): Promise<boolean> {
-  let target: BrokerConnectTarget;
-  try {
-    target = getBrokerConnectTarget();
-  } catch {
-    return false;
-  }
-  return await probeBrokerEndpoint(target) === "broker";
 }
 
 function acquireSpawnLock(): boolean {
@@ -332,7 +320,7 @@ function releaseSpawnLock(): void {
 async function waitForBroker(timeoutMs = 5000): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    if (await checkSocketConnectable()) {
+    if (await brokerEndpointState() === "broker") {
       return;
     }
     await sleep(100);
