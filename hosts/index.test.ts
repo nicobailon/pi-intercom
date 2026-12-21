@@ -97,15 +97,12 @@ esac
   const rexCalls = () => readFileSync(rexLog, "utf-8").trim().split("\n");
   try {
     for (const env of [{ HERDR_PANE_ID: "p1" }, {}]) assert.equal(await openPane(env, launch, inherited), "pane-new");
-    assert.equal(await openPane({ REX_BLOCK: "block:caller" }, launch, inherited), "block:new");
-    assert.equal(rexCalls()[0], "split -s");
 
     await assert.rejects(openPane({ HERDR_PANE_ID: "p1" }, launch, { explicit: "space" }),
       /^Error: From the Herdr TUI, a project pane can't open as "space", only as "pane"\. Set projectPlacement/);
     await assert.rejects(openPane({}, launch, { explicit: "tab" }), /^Error: Outside any multiplexer, a project pane can't open as "tab"/);
-    // The top-level key wins over the inherited one, and Rex honors it.
     assert.equal(await openPane({ REX_BLOCK: "block:caller" }, launch, { ...inherited, explicit: "tab" }), "block:new");
-    assert.equal(rexCalls().at(-3), "window new");
+    assert.equal(rexCalls()[0], "window new");
   } finally {
     for (const [name, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[name];

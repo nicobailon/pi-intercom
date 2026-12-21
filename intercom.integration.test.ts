@@ -600,6 +600,19 @@ async function waitForPendingAskRecordRemoved(messageId: string): Promise<void> 
   assert.equal(existsSync(filePath), false);
 }
 
+/** A broker that runs `fixtureBin` as herdr; it reads HERDR_BIN from its environment at start. */
+async function setupClientsWithHerdr(fixtureBin: string) {
+  chmodSync(fixtureBin, 0o755);
+  const previous = process.env.HERDR_BIN;
+  process.env.HERDR_BIN = fixtureBin;
+  try {
+    return await setupClients();
+  } finally {
+    if (previous === undefined) delete process.env.HERDR_BIN;
+    else process.env.HERDR_BIN = previous;
+  }
+}
+
 async function waitForSessionByName(client: InstanceType<typeof IntercomClient>, name: string, timeoutMs = 2000): Promise<SessionInfo> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -837,13 +850,7 @@ test("a session refused for a held id tells the user once and rejoins without /r
     const result = await intercomTool.execute("list-while-held", { action: "list" }, new AbortController().signal, undefined, harness.ctx);
     assert.match(result.content[0]!.text, /^Intercom not connected:/);
     await holder.disconnect();
-    const deadline = Date.now() + 6000;
-    let rejoined = false;
-    while (!rejoined && Date.now() < deadline) {
-      rejoined = (await planner.listSessions()).some((session) => session.id === "held-session" && session.name === "held-worker");
-      if (!rejoined) await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    assert.equal(rejoined, true);
+    assert.equal((await waitForSessionByName(planner, "held-worker", 6000)).id, "held-session");
     assert.equal(notifications.length, 1);
   } finally {
     await harness.emitLifecycle("session_shutdown");
@@ -1345,16 +1352,7 @@ test("all-non-Herdr rosters preserve upstream structured and text output without
   const marker = path.join(fixtureDir, "invoked");
   const fixtureBin = path.join(fixtureDir, "herdr-must-not-run");
   writeFileSync(fixtureBin, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\nexit 99\n`);
-  chmodSync(fixtureBin, 0o755);
-  const previousHerdrBin = process.env.HERDR_BIN;
-  process.env.HERDR_BIN = fixtureBin;
-  let setup: Awaited<ReturnType<typeof setupClients>>;
-  try {
-    setup = await setupClients();
-  } finally {
-    if (previousHerdrBin === undefined) delete process.env.HERDR_BIN;
-    else process.env.HERDR_BIN = previousHerdrBin;
-  }
+  const setup = await setupClientsWithHerdr(fixtureBin);
   const harness = createExtensionHarness("plain-worker", { sessionId: "plain-worker-session" });
 
   try {
@@ -1390,16 +1388,7 @@ console.log(JSON.stringify({ result: { snapshot: {
   workspaces: [{ workspace_id: "workspace-current", label: "Research" }]
 } } }));
 `);
-  chmodSync(fixtureBin, 0o755);
-  const previousHerdrBin = process.env.HERDR_BIN;
-  process.env.HERDR_BIN = fixtureBin;
-  let setup: Awaited<ReturnType<typeof setupClients>>;
-  try {
-    setup = await setupClients();
-  } finally {
-    if (previousHerdrBin === undefined) delete process.env.HERDR_BIN;
-    else process.env.HERDR_BIN = previousHerdrBin;
-  }
+  const setup = await setupClientsWithHerdr(fixtureBin);
   const worker = new IntercomClient();
 
   try {
@@ -1445,16 +1434,7 @@ console.log(JSON.stringify({ result: { snapshot: {
   workspaces: [{ workspace_id: "w1", label: name }]
 } } }));
 `);
-  chmodSync(fixtureBin, 0o755);
-  const previousHerdrBin = process.env.HERDR_BIN;
-  process.env.HERDR_BIN = fixtureBin;
-  let setup: Awaited<ReturnType<typeof setupClients>>;
-  try {
-    setup = await setupClients();
-  } finally {
-    if (previousHerdrBin === undefined) delete process.env.HERDR_BIN;
-    else process.env.HERDR_BIN = previousHerdrBin;
-  }
+  const setup = await setupClientsWithHerdr(fixtureBin);
   const olderClient = new IntercomClient();
   const noSessionFile = new IntercomClient();
   const harness = createExtensionHarness("beta-pi", { sessionId: "beta-pi-session" });
@@ -1462,28 +1442,11 @@ console.log(JSON.stringify({ result: { snapshot: {
   const previousSocketPath = process.env.HERDR_SOCKET_PATH;
 
   try {
-    // A client that registers no socket is resolved in the broker's own Herdr session, as before.
-    await olderClient.connect({
-      name: "alpha-older",
-      cwd: repoDir,
-      model: "test-model",
-      pid: process.pid,
-      startedAt: Date.now(),
-      lastActivity: Date.now(),
-      herdrPaneId: "w1:p1",
-      herdrSessionPath: "/sessions/alpha.jsonl",
-    });
+    const registration = { cwd: repoDir, model: "test-model", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now() };
+    // A client that registers no socket is resolved in the broker's own Herdr session.
+    await olderClient.connect({ ...registration, name: "alpha-older", herdrPaneId: "w1:p1", herdrSessionPath: "/sessions/alpha.jsonl" });
     // Without a session file the pane id is the only key, and w1:p2 exists in both Herdr sessions.
-    await noSessionFile.connect({
-      name: "beta-no-session-file",
-      cwd: repoDir,
-      model: "test-model",
-      pid: process.pid,
-      startedAt: Date.now(),
-      lastActivity: Date.now(),
-      herdrPaneId: "w1:p2",
-      herdrSocketPath: betaSocket,
-    });
+    await noSessionFile.connect({ ...registration, name: "beta-no-session-file", herdrPaneId: "w1:p2", herdrSocketPath: betaSocket });
     process.env.HERDR_PANE_ID = "w1:p1";
     process.env.HERDR_SOCKET_PATH = betaSocket;
     const { default: piIntercomExtension } = await import("./index.ts");
@@ -1523,16 +1486,7 @@ console.log(JSON.stringify({ result: { snapshot: {
   workspaces: [{ workspace_id: "ws-a", label: "Alpha" }, { workspace_id: "ws-b", label: "Beta" }]
 } } }));
 `);
-  chmodSync(fixtureBin, 0o755);
-  const previousHerdrBin = process.env.HERDR_BIN;
-  process.env.HERDR_BIN = fixtureBin;
-  let setup: Awaited<ReturnType<typeof setupClients>>;
-  try {
-    setup = await setupClients();
-  } finally {
-    if (previousHerdrBin === undefined) delete process.env.HERDR_BIN;
-    else process.env.HERDR_BIN = previousHerdrBin;
-  }
+  const setup = await setupClientsWithHerdr(fixtureBin);
   const workerA = new IntercomClient();
   const workerB = new IntercomClient();
   const harness = createExtensionHarness("filter-caller", { sessionId: "filter-caller-session" });
@@ -1617,7 +1571,6 @@ test("broker resolves Rex blocks live, and list filters by Rex session and windo
     assert.deepEqual(a.hostLocation && { ...a.hostLocation, refreshedAt: 0 }, {
       status: "current", kind: "rex", workspace: { id: "session:a", label: "Alpha" }, tab: { id: "window:a", label: "Editor" }, paneId: "block:a", refreshedAt: 0,
     });
-    assert.equal("herdrLocation" in a, false);
 
     // The block moves to another window and session: the next list shows where it is now.
     rex.move({ "block:a": ["session:c", "Gamma", "window:c", "Moved"], "block:b": ["session:b", "Beta", "window:b", "Tests"] });

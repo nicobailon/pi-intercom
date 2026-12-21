@@ -1,31 +1,30 @@
 import type { HostLocation } from "../../types.ts";
 import type { HostLookup } from "../host.ts";
-import { record, records, runRex, type Reason, type RexResult } from "./client.ts";
+import { record, records, runRex, type RexReason, type RexResult } from "./client.ts";
 
-function unavailable(blockId: string, reason: Reason, detail: string): HostLocation {
+function unavailable(blockId: string, reason: RexReason, detail: string): HostLocation {
   return { status: "unavailable", kind: "rex", paneId: blockId, reason, detail };
 }
 
-type SessionView = { workspace: { id: string; label: string }; windows: Array<{ tab: { id: string; label: string }; blockIds: unknown[] }> };
+type SessionView = { workspace: { id: string; label: string }; tabs: Map<unknown, { id: string; label: string }> };
 
-/** A `rex session inspect` answer, or undefined when it lacks any field read here. Rex sends null, not [], for an empty list. */
+/** A `rex session inspect` answer, with each block's window, or undefined when it lacks any field read here. */
 function readView(data: unknown): SessionView | undefined {
   const view = record(data);
-  const rawWindows = records(view?.windows === null ? [] : view?.windows);
-  if (typeof view?.session_id !== "string" || typeof view.label !== "string" || !rawWindows) return undefined;
-  const windows: SessionView["windows"] = [];
-  for (const window of rawWindows) {
-    const layers = records(window.layers === null ? [] : window.layers);
+  const windows = records(view?.windows);
+  if (typeof view?.session_id !== "string" || typeof view.label !== "string" || !windows) return undefined;
+  const tabs: SessionView["tabs"] = new Map();
+  for (const window of windows) {
+    const layers = records(window.layers);
     if (typeof window.window_id !== "string" || typeof window.label !== "string" || !layers) return undefined;
-    const blockIds: unknown[] = [];
+    const tab = { id: window.window_id, label: window.label };
     for (const layer of layers) {
-      const blocks = records(layer.blocks === null ? [] : layer.blocks);
+      const blocks = records(layer.blocks);
       if (!blocks) return undefined;
-      blockIds.push(...blocks.map((block) => block.block_id));
+      for (const block of blocks) if (!tabs.has(block.block_id)) tabs.set(block.block_id, tab);
     }
-    windows.push({ tab: { id: window.window_id, label: window.label }, blockIds });
   }
-  return { workspace: { id: view.session_id, label: view.label }, windows };
+  return { workspace: { id: view.session_id, label: view.label }, tabs };
 }
 
 // Every client's heartbeat is a list: lists in flight together share one inspect per block. Nothing is kept after it ends.
@@ -73,8 +72,8 @@ export async function locateRex(
       continue;
     }
     for (const other of blockIds) {
-      const window = located.has(other) ? undefined : view.windows.find((item) => item.blockIds.includes(other));
-      if (window) located.set(other, { status: "current", kind: "rex", workspace: view.workspace, tab: window.tab, paneId: other, refreshedAt });
+      const tab = located.has(other) ? undefined : view.tabs.get(other);
+      if (tab) located.set(other, { status: "current", kind: "rex", workspace: view.workspace, tab, paneId: other, refreshedAt });
     }
     if (!located.has(blockId)) located.set(blockId, unavailable(blockId, "pane_missing", "The block is not placed in any window of its session."));
   }

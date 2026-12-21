@@ -1,14 +1,11 @@
 import type { DetectedPane } from "../hosts/host.ts";
-import type { HerdrLocation, HostLocation, HostPane, SessionInfo, SessionRegistration } from "../types.ts";
+import { HERDR_LOCATION_REASONS, type HerdrLocation, type HostLocation, type HostPane, type SessionInfo, type SessionRegistration } from "../types.ts";
 
 /*
  * The hosted pane on the wire: the generic hostPane and hostLocation, and the
  * older Herdr fields, still sent and read so older and newer pi-intercom
  * versions share one broker. This is the one place that translates between them.
  */
-
-// The reasons an older peer's validator accepts in herdrLocation; any other fails its whole roster.
-const OLDER_REASONS = new Set(["herdr_unavailable", "unsupported", "command_failed", "pane_missing", "invalid_response"]);
 
 function isHerdr(kind: string): boolean {
   return kind === "herdr-tui" || kind === "herdr-app";
@@ -17,13 +14,8 @@ function isHerdr(kind: string): boolean {
 /** A Herdr hostLocation in the older field's shape and reasons. */
 function toHerdrLocation(location: HostLocation): HerdrLocation {
   const { kind: _kind, ...rest } = location;
-  if (rest.status === "unavailable" && !OLDER_REASONS.has(rest.reason)) return { ...rest, reason: "command_failed" };
-  return rest as HerdrLocation;
-}
-
-/** Only the kind and ID, so nothing else a client put in hostPane reaches the public roster. */
-function publicPane(pane: HostPane): HostPane {
-  return { kind: pane.kind, id: pane.id };
+  if (rest.status !== "unavailable") return rest;
+  return { ...rest, reason: HERDR_LOCATION_REASONS.find((reason) => reason === rest.reason) ?? "command_failed" };
 }
 
 function herdrAliases(pane: HostPane): Pick<SessionInfo, "herdrPaneId" | "herdrTerminalId"> {
@@ -34,7 +26,8 @@ function herdrAliases(pane: HostPane): Pick<SessionInfo, "herdrPaneId" | "herdrT
 
 /** A pane from either field set; an older client sends only the Herdr ones. The TUI wins, as it does in detection. */
 function paneOf(session: Pick<SessionInfo, "hostPane" | "herdrPaneId" | "herdrTerminalId">): HostPane | undefined {
-  if (session.hostPane) return publicPane(session.hostPane);
+  // Only the kind and ID, so nothing else a client put in hostPane reaches the public roster.
+  if (session.hostPane) return { kind: session.hostPane.kind, id: session.hostPane.id };
   if (session.herdrPaneId) return { kind: "herdr-tui", id: session.herdrPaneId };
   if (session.herdrTerminalId) return { kind: "herdr-app", id: session.herdrTerminalId };
   return undefined;

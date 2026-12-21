@@ -103,24 +103,16 @@ test("rejects empty or control-character remote commands before invoking SSH", a
   }
 });
 
-test("discovery commands receive EOF without an unused stdin pipe", async () => {
-  const result = await runCommand(process.execPath, ["-e", `
-    const fs = require("node:fs");
-    const stat = fs.fstatSync(0);
-    process.stdout.write(JSON.stringify({ pipe: stat.isFIFO() || stat.isSocket(), input: fs.readFileSync(0, "utf8") }));
-  `], undefined, 5_000);
-  assert.equal(result.code, 0);
-  assert.deepEqual(JSON.parse(result.stdout), { pipe: false, input: "" });
-});
-
-test("explicit empty input retains the caller-requested stdin pipe", async () => {
-  const result = await runCommand(process.execPath, ["-e", `
-    const fs = require("node:fs");
-    const stat = fs.fstatSync(0);
-    process.stdout.write(JSON.stringify({ pipe: stat.isFIFO() || stat.isSocket(), input: fs.readFileSync(0, "utf8") }));
-  `], "", 5_000);
-  assert.equal(result.code, 0);
-  assert.deepEqual(JSON.parse(result.stdout), { pipe: true, input: "" });
+test("discovery commands receive EOF without an unused stdin pipe, and explicit empty input keeps the pipe", async () => {
+  for (const [input, pipe] of [[undefined, false], ["", true]] as const) {
+    const result = await runCommand(process.execPath, ["-e", `
+      const fs = require("node:fs");
+      const stat = fs.fstatSync(0);
+      process.stdout.write(JSON.stringify({ pipe: stat.isFIFO() || stat.isSocket(), input: fs.readFileSync(0, "utf8") }));
+    `], input, 5_000);
+    assert.equal(result.code, 0);
+    assert.deepEqual(JSON.parse(result.stdout), { pipe, input: "" });
+  }
 });
 
 test("discovery failures report that relay was not attempted", async () => {

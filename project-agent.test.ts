@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { resolveTargetInCwd, waitForProjectSession } from "./project-agent.ts";
-import { currentHerdrHost, openHerdrAppPane, openHerdrTuiPane } from "./hosts/herdr/panes.ts";
+import { openHerdrAppPane, openHerdrTuiPane } from "./hosts/herdr/panes.ts";
+import { currentHost } from "./hosts/index.ts";
 import type { HerdrClient, HerdrResult } from "./hosts/herdr/client.ts";
 import type { SessionInfo } from "./types.ts";
 
@@ -92,10 +93,10 @@ test("openHerdrTuiPane opens a Herdr pane and runs pi in the project", async () 
   }
 });
 
-test("currentHerdrHost tells the Herdr TUI from the Herdr app, TUI first", () => {
-  assert.deepEqual(currentHerdrHost({ HERDR_PANE_ID: "p1", HC_TERMINAL_ID: "t3" }), { kind: "tui", paneId: "p1" });
-  assert.deepEqual(currentHerdrHost({ HC_TERMINAL_ID: "t3" }), { kind: "app", terminalId: "t3" });
-  assert.equal(currentHerdrHost({}), undefined);
+test("currentHost tells the Herdr TUI from the Herdr app, TUI first", () => {
+  assert.deepEqual(currentHost({ HERDR_PANE_ID: "p1", HC_TERMINAL_ID: "t3" }, {})?.pane, { kind: "herdr-tui", id: "p1" });
+  assert.deepEqual(currentHost({ HC_TERMINAL_ID: "t3" }, {}), { pane: { kind: "herdr-app", id: "t3" } });
+  assert.equal(currentHost({}, {}), undefined);
 });
 
 function recordingClient(reply: (args: string[]) => HerdrResult<unknown>): HerdrClient & { calls: string[][] } {

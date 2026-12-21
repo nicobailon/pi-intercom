@@ -3,18 +3,16 @@ import { execFile } from "node:child_process";
 // A missing server must fail: an autostarted one is empty and lacks the caller's block.
 const NO_AUTOSTART = "--autostart=false";
 
-export type Reason = "rex_unavailable" | "pane_missing" | "command_failed" | "invalid_response";
+export type RexReason = "rex_unavailable" | "pane_missing" | "command_failed" | "invalid_response";
 
-/** What one `rex` call came to: its parsed JSON when asked for, or why it failed. */
-export type RexResult = { ok: true; data: unknown } | { ok: false; reason: Reason; message: string };
+export type RexResult = { ok: true; data: unknown } | { ok: false; reason: RexReason; message: string };
 
 export type RunRex = (args: string[], options: { timeoutMs: number; signal?: AbortSignal; json: boolean }) => Promise<RexResult>;
 
-/** Run `rex` (or REX_BIN) without starting a server, and read its answer. */
 export const runRex: RunRex = (args, options) => new Promise((resolve) => {
   const bin = process.env.REX_BIN?.trim() || "rex";
   const command = `Rex command '${args.join(" ")}'`;
-  const fail = (reason: Reason, message: string) => resolve({ ok: false, reason, message });
+  const fail = (reason: RexReason, message: string) => resolve({ ok: false, reason, message });
   try {
     // No output limit: a session with many windows prints a large inspect.
     execFile(bin, [NO_AUTOSTART, ...args], { timeout: options.timeoutMs, signal: options.signal, maxBuffer: Infinity, windowsHide: true }, (error, stdout, stderr) => {
@@ -45,6 +43,8 @@ export function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 
+/** Rex sends null, not [], for an empty list. */
 export function records(value: unknown): Record<string, unknown>[] | undefined {
-  return Array.isArray(value) && value.every((item) => record(item)) ? value as Record<string, unknown>[] : undefined;
+  const list = value === null ? [] : value;
+  return Array.isArray(list) && list.every((item): item is Record<string, unknown> => record(item) !== undefined) ? list : undefined;
 }

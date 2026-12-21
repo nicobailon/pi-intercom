@@ -219,7 +219,7 @@ test("loadConfig reads a top-level projectPlacement next to herdr.projectPlaceme
       writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ projectPlacement: "tab", herdr: { projectPlacement: "space" } }));
       assert.deepEqual([loadConfig().projectPlacement, loadConfig().herdr.projectPlacement], ["tab", "space"]);
       writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ projectPlacement: "window" }));
-      assert.throws(() => loadConfig(), /"projectPlacement" must be "pane", "tab" or "space"/);
+      assert.throws(() => loadConfig(), /"projectPlacement" must be "pane", "tab", or "space"/);
     });
   } finally {
     rmSync(root, { recursive: true, force: true });

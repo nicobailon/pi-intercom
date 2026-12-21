@@ -14,12 +14,9 @@ export interface ProjectPaneLaunch {
   command: string;
 }
 
-export interface ProjectTargetResolution {
-  kind: "found" | "missing";
-  session?: SessionInfo;
-  targetCwd: string;
-  reason?: string;
-}
+export type ProjectTargetResolution =
+  | { kind: "found"; session: SessionInfo; targetCwd: string }
+  | { kind: "missing"; reason: string; targetCwd: string };
 
 export interface ListSessionsClient {
   listSessions(options?: { timeoutMs?: number }): Promise<SessionInfo[]>;
@@ -77,7 +74,6 @@ function projectCommand(): string {
   return process.env.PI_INTERCOM_PI_BIN?.trim() || process.env.PI_BIN?.trim() || "pi";
 }
 
-/** Open a pane for a project in whichever host runs this session, and start Pi in it. */
 export async function openProjectPane(input: { cwd: string; focus?: boolean; choice: PlacementChoice; signal?: AbortSignal }): Promise<ProjectPaneLaunch> {
   const launch = {
     projectRoot: resolveProjectRoot(input.cwd),
@@ -113,7 +109,7 @@ export async function waitForProjectSession(client: ListSessionsClient, input: {
         targetCwd: input.projectRoot,
         to: input.to,
       });
-      if (resolved.kind === "found" && resolved.session) return resolved.session;
+      if (resolved.kind === "found") return resolved.session;
       await sleep(pollMs, input.signal);
       continue;
     }

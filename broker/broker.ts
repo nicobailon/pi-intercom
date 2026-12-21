@@ -51,9 +51,7 @@ const RECEIPT_TIMEOUT_MS = readPositiveIntEnv(process.env.PI_INTERCOM_RECEIPT_TI
 const RECEIPT_PROOF_STATUSES = new Set<MessageReceiptStatus>(["receiver_received", "acknowledged", "queued", "injected"]);
 const LIVENESS_MISSED_INTERVALS = 3;
 const LIVENESS_SWEEP_MS = readPositiveIntEnv(process.env.PI_INTERCOM_LIVENESS_SWEEP_MS, 10_000);
-// How often the broker checks that its socket path still leads to it. Another broker that starts
-// while this one is slow to answer replaces the path; the sessions already connected here would then
-// stay attached to a broker nobody else can reach, with no disconnect to make them reconnect.
+// How often the broker checks that its socket path still leads to it (see checkEndpointOwnership).
 const ENDPOINT_CHECK_MS = readPositiveIntEnv(process.env.PI_INTERCOM_ENDPOINT_CHECK_MS, 5_000);
 const TCP_KEEPALIVE_DELAY_MS = 30_000;
 
@@ -331,7 +329,7 @@ class IntercomBroker {
    */
   private endpointState(): "owned" | "replaced" | "unknown" {
     if (typeof LISTEN_TARGET === "string") {
-      if (process.platform === "win32" || this.endpointIno === null) return "unknown";
+      if (this.endpointIno === null) return "unknown";
       try {
         return statSync(LISTEN_TARGET).ino === this.endpointIno ? "owned" : "replaced";
       } catch (error) {
@@ -340,16 +338,11 @@ class IntercomBroker {
       }
     }
     if (!this.wrotePortFile) return "unknown";
-    let raw: string;
     try {
-      raw = readFileSync(PORT_PATH, "utf8");
+      return (JSON.parse(readFileSync(PORT_PATH, "utf8")) as { stateId?: unknown }).stateId === BROKER_STATE_ID ? "owned" : "replaced";
     } catch (error) {
+      // A malformed file has no errno code and does not show a replacement.
       return (error as NodeJS.ErrnoException).code === "ENOENT" ? "replaced" : "unknown";
-    }
-    try {
-      return (JSON.parse(raw) as { stateId?: unknown }).stateId === BROKER_STATE_ID ? "owned" : "replaced";
-    } catch {
-      return "unknown";
     }
   }
 
@@ -361,9 +354,7 @@ class IntercomBroker {
   private checkEndpointOwnership(): void {
     if (this.endpointState() !== "replaced") return;
     console.log("Intercom broker socket path no longer leads to this broker; closing its sessions so they reconnect");
-    for (const session of this.sessions.values()) {
-      session.socket.destroy();
-    }
+    for (const session of this.sessions.values()) session.socket.destroy();
     // No server.close(): closing a listening Unix socket unlinks its path, which now names the new broker.
     process.exit(0);
   }
@@ -760,7 +751,7 @@ class IntercomBroker {
         // Resolve every hosted pane live on each list. Never retain the
         // result: moved panes must be re-resolved by the next list request.
         const lookups = scoped.flatMap(({ info, sessionFile, apiSocket }) => info.hostPane
-          ? [{ sessionId: info.id, pane: info.hostPane, ...(sessionFile ? { sessionFile } : {}), ...(apiSocket ? { apiSocket } : {}) }]
+          ? [{ sessionId: info.id, pane: info.hostPane, sessionFile, apiSocket }]
           : []);
         void locateSessions(lookups)
           .then((locations) => writeMessage(socket, { type: "sessions", requestId, sessions: withLocations(sessions, locations) }));
@@ -1968,27 +1959,19 @@ class IntercomBroker {
     this.mailboxMessages.length = 0;
     // Remove only the files this broker wrote: after a replacement they belong to the new broker,
     // and removing them would cut every session off from it.
-    const unixSocket = typeof LISTEN_TARGET === "string" && process.platform !== "win32";
-    if (unixSocket && this.endpointState() === "owned") {
+    if (this.endpointState() === "owned") {
       try {
-        unlinkSync(LISTEN_TARGET);
+        unlinkSync(typeof LISTEN_TARGET === "string" ? LISTEN_TARGET : PORT_PATH);
       } catch {
-        // The socket may already be gone if shutdown started after a disconnect.
+        // The endpoint may already be gone if shutdown started after a disconnect.
       }
-    }
-    try {
-      if (readFileSync(PORT_PATH, "utf8").includes(BROKER_STATE_ID)) unlinkSync(PORT_PATH);
-    } catch {
-      // The TCP endpoint file only exists when opt-in TCP transport is active.
     }
     try {
       if (readFileSync(PID_PATH, "utf8").trim() === String(process.pid)) unlinkSync(PID_PATH);
     } catch {
       // The PID file may already be gone if startup never completed.
     }
-    // Closing a listening Unix socket unlinks its path, even one another broker now owns. Exiting
-    // closes the socket without that, and this broker already removed its own path above.
-    if (!unixSocket) this.server.close();
+    // No server.close(): closing a listening Unix socket unlinks its path, even one another broker now owns.
     process.exit(0);
   }
 }

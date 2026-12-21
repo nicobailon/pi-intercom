@@ -59,7 +59,6 @@ test("does not invoke Herdr or change roster shape when every session is non-Her
 
   assert.deepEqual(resolved, inputs);
   assert.deepEqual(herdr.calls, []);
-  assert.equal(resolved.some((item) => "herdrLocation" in item), false);
 });
 
 test("resolves hosted and non-Herdr sessions from one current snapshot", async () => {
@@ -244,8 +243,8 @@ test("marks Herdr app terminals unavailable when the window cannot be read", asy
   assert.deepEqual(resolved!.herdrLocation, { status: "unavailable", paneId: "t3", reason: "command_failed", detail: "no window" });
 });
 
-test("shares one herdr-app ls across concurrent list requests", async () => {
-  let listing: string[][] = [];
+test("concurrent list requests share one herdr-app ls, and a later one lists again", async () => {
+  const listing: string[][] = [];
   const app: HerdrClient = {
     async run<T>(args: string[]): Promise<HerdrResult<T>> {
       listing.push(args);
@@ -262,13 +261,7 @@ test("shares one herdr-app ls across concurrent list requests", async () => {
   assert.equal(listing.length, 1, "a burst pays one herdr-app ls, not one per caller");
   assert.equal(first[0]!.herdrLocation?.status === "current" && first[0]!.herdrLocation.paneId, "p-a");
   assert.equal(second[0]!.herdrLocation?.status === "current" && second[0]!.herdrLocation.paneId, "p-b");
-});
 
-test("re-lists after a shared herdr-app ls has settled", async () => {
-  const app = client([{ ok: true, data: appLs }, { ok: true, data: appLs }]);
-
-  await resolveHerdrLocations([appSession("first", "t3")], { appClient: app });
-  await resolveHerdrLocations([appSession("second", "t4")], { appClient: app });
-
-  assert.deepEqual(app.calls, [["ls"], ["ls"]], "a finished listing is not cached for a later request");
+  await resolveHerdrLocations([appSession("third", "t3")], { appClient: app });
+  assert.equal(listing.length, 2, "a finished listing is not cached for a later request");
 });

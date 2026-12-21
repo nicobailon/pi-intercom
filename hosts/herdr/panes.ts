@@ -3,17 +3,6 @@ import type { ProjectPlacement } from "../../config.ts";
 import { sameCwd } from "../../cwd.ts";
 import { APP_MISSING, createHerdrClient, error, HC_MISSING, type HerdrClient, type HerdrErrorCode, type HerdrResult } from "./client.ts";
 
-/** Which Herdr hosts this process. The TUI wins when nested inside an app terminal. */
-export type HerdrHost = { kind: "tui"; paneId: string } | { kind: "app"; terminalId: string };
-
-export function currentHerdrHost(env: NodeJS.ProcessEnv = process.env): HerdrHost | undefined {
-  const paneId = env.HERDR_PANE_ID?.trim();
-  if (paneId) return { kind: "tui", paneId };
-  const terminalId = env.HC_TERMINAL_ID?.trim();
-  if (terminalId) return { kind: "app", terminalId };
-  return undefined;
-}
-
 function formatHerdrError(input: { code: HerdrErrorCode; message: string }): string {
   return `Herdr project pane error (${input.code}): ${input.message}`;
 }
@@ -76,11 +65,7 @@ export async function openHerdrTuiPane(input: {
   return paneId;
 }
 
-/**
- * Herdr app: start Pi in a herdr-core terminal labeled with the caller's space
- * and tab, which the window shows as a split beside the caller (the TUI's
- * `pane split --current --direction right`).
- */
+/** Herdr app: start Pi in a herdr-core terminal; its herdr.space and herdr.tab labels decide where the window shows it. */
 export async function openHerdrAppPane(input: {
   projectRoot: string;
   command: string;

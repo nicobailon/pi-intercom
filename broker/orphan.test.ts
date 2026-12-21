@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { spawn, type ChildProcess } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { getTsxLoaderPath } from "./spawn.ts";
 
@@ -34,10 +36,6 @@ process.on("exit", () => {
   rmSync(home, { recursive: true, force: true });
 });
 
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function alive(child: ChildProcess) {
   return child.exitCode === null && child.signalCode === null;
 }
@@ -45,10 +43,9 @@ function alive(child: ChildProcess) {
 async function startBroker(env: Record<string, string> = {}): Promise<{ child: ChildProcess; ready: Promise<boolean> }> {
   const child = spawn(process.execPath, [...tsxImport, brokerPath], {
     env: { ...process.env, HOME: home, ...env },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["ignore", "pipe", "ignore"],
   });
   children.push(child);
-  child.stderr!.on("data", (c: Buffer) => { if (process.env.ORPHAN_DEBUG) process.stderr.write(`[broker ${child.pid}] ${c}`); });
   const ready = new Promise<boolean>((resolve) => {
     child.stdout!.on("data", (chunk: Buffer) => {
       if (chunk.toString().includes("Intercom broker started")) resolve(true);
@@ -157,5 +154,49 @@ test("a new broker does not replace a live one whose pid file is missing", { tim
     await session.disconnect();
   } finally {
     await stopAll();
+  }
+});
+
+test("a broker survives stderr errors after the session that started it exits", { timeout: 30_000, skip: unixOnly }, async () => {
+  // Its own agent directory, apart from the brokers above.
+  const ownHome = mkdtempSync("/tmp/pio-");
+  const ownPidPath = path.join(ownHome, ".pi/agent/intercom/broker.pid");
+  const isAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  let brokerPid = 0;
+  // Start the broker the way the extension does: detached, stderr piped to the starting process.
+  const starter = spawn(process.execPath, ["-e", `
+    const { spawn } = require("node:child_process");
+    const child = spawn(process.execPath, ${JSON.stringify([...tsxImport, brokerPath])}, { detached: true, stdio: ["ignore", "ignore", "pipe"] });
+    child.stderr.resume();
+    console.log(child.pid);
+    setTimeout(() => {}, 60000);
+  `], { env: { ...process.env, HOME: ownHome }, stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    const [chunk] = await once(starter.stdout!, "data") as [Buffer];
+    brokerPid = Number.parseInt(chunk.toString(), 10);
+    const deadline = Date.now() + 10_000;
+    while (!existsSync(ownPidPath) && Date.now() < deadline) await sleep(100);
+    assert.equal(readFileSync(ownPidPath, "utf8").trim(), String(brokerPid));
+
+    starter.kill("SIGKILL");
+    await once(starter, "exit");
+    // Each malformed frame makes the broker log a socket error to stderr.
+    for (let i = 0; i < 3; i++) {
+      const socket = net.connect(path.join(ownHome, ".pi/agent/intercom/broker.sock"));
+      socket.on("error", () => {});
+      await once(socket, "connect");
+      const body = Buffer.from("{not json");
+      const header = Buffer.alloc(4);
+      header.writeUInt32BE(body.length);
+      socket.write(Buffer.concat([header, body]));
+      await once(socket, "close");
+      await sleep(300);
+    }
+    await sleep(500);
+    assert.equal(isAlive(brokerPid), true, "the broker must not die on a stderr write after its starter exits");
+  } finally {
+    if (alive(starter)) starter.kill("SIGKILL");
+    if (brokerPid && isAlive(brokerPid)) process.kill(brokerPid, "SIGKILL");
+    rmSync(ownHome, { recursive: true, force: true });
   }
 });

@@ -4,7 +4,7 @@ import type { DetectedPane, HostLookup, PaneHost, ProjectLaunch } from "./host.t
 import { herdrHost, openOutsideAnyHost } from "./herdr/index.ts";
 import { rexHost } from "./rex/index.ts";
 
-/** Reason for a location an adapter failed to give because it threw: a bug in that adapter. */
+/** Reason for a location an adapter failed to give because it threw. */
 export const HOST_ERROR = "host_error";
 
 /**
@@ -54,12 +54,7 @@ export function createHostRegistry(hosts: readonly PaneHost[], outsideAnyHost: (
 
     shortHostId: (kind: string, id: string): string => hostFor(kind)?.shortId?.(id) ?? id,
 
-    /**
-     * Locate every session a host here knows, each host in parallel; a kind no
-     * host here registers gets no location. Never cached. An adapter that
-     * throws has a bug, which becomes a host_error location for its sessions
-     * so the roster still answers and the bug shows where locations are read.
-     */
+    /** Each host in parallel, never cached; a kind no host registers gets no location. An adapter that throws has a bug: its sessions get a host_error location, so the roster still answers. */
     async locateSessions(sessions: readonly HostLookup[]): Promise<Map<string, HostLocation>> {
       const located = await Promise.all(hosts.map(async (host) => {
         const mine = sessions.filter((session) => Object.hasOwn(host.kinds, session.pane.kind));

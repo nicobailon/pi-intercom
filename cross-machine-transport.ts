@@ -97,13 +97,9 @@ function relaySupportError(machine: string, detail?: string): Error {
 
 const UNKNOWN_OUTCOME = "The message may or may not have arrived; check before sending it again.";
 
-function stderrDetail(result: CommandResult): string {
-  return result.stderr.replace(/\s+/g, " ").trim().slice(0, 500).replace(/\.$/, "");
-}
-
-/** The relay printed no JSON, so the failure came from ssh or the remote shell, not from pi-intercom. */
+/** Why a relay that printed no JSON failed, from its exit and stderr. */
 function relayOutputError(machine: SavedMachine, remoteCommand: string, result: CommandResult, timeoutMs: number): Error {
-  const detail = stderrDetail(result);
+  const detail = result.stderr.replace(/\s+/g, " ").trim().slice(0, 500).replace(/\.$/, "");
   if (result.timedOut) {
     return new Error(`SSH relay to "${machine.label}" timed out after ${timeoutMs / 1000} s${detail ? ` (${detail})` : ""}. ${UNKNOWN_OUTCOME}`);
   }
