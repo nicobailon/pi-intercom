@@ -196,6 +196,48 @@ test("non-JSON and incompatible remote output report incompatible relay support"
       /no compatible relay support and needs upgrading/,
     );
   }
+  const run: CommandRunner = async (command, args) => discoveryResult(command, args) ?? { code: 1, stdout: "", stderr: "unknown command: relay\n" };
+  await assert.rejects(
+    sendCrossMachine("reviewer@workstation", "hi", origin, { run, herdrBin: "herdr" }),
+    /needs upgrading \(exit 1: unknown command: relay\)\.$/,
+  );
+});
+
+test("relay failures without JSON say what failed and whether the message may have arrived", async () => {
+  const cases: Array<{ result: { code: number; stdout: string; stderr: string; timedOut?: boolean }; expected: RegExp }> = [
+    {
+      result: { code: 255, stdout: "", stderr: "user@workstation.example: Permission denied (publickey).\n" },
+      expected: /^ssh to "workstation" failed: user@workstation\.example: Permission denied \(publickey\)\. Check that `ssh workstation\.example` connects without a password or host-key prompt\. If the connection dropped after the relay started, the message may still have arrived\.$/,
+    },
+    {
+      result: { code: 127, stdout: "", stderr: "bash: line 1: pi-intercom: command not found\n" },
+      expected: /^`pi-intercom` could not run on "workstation" over non-interactive SSH \(bash: line 1: pi-intercom: command not found\)\. Check that pi-intercom 0\.15 or later is installed there, that crossMachine\.remoteCommand is an absolute path, and that `node` is on SSH's PATH\. No message was sent\.$/,
+    },
+    {
+      result: { code: 143, stdout: "", stderr: "", timedOut: true },
+      expected: /^SSH relay to "workstation" timed out after 15 s\. The message may or may not have arrived; check before sending it again\.$/,
+    },
+  ];
+  for (const { result, expected } of cases) {
+    const run: CommandRunner = async (command, args) => discoveryResult(command, args) ?? result;
+    await assert.rejects(sendCrossMachine("reviewer@workstation", "hi", origin, { run, herdrBin: "herdr" }), (error: Error) => {
+      assert.match(error.message, expected);
+      assert.doesNotMatch(error.message, /needs upgrading/);
+      return true;
+    });
+  }
+});
+
+test("a relay runner error names the machine and says the outcome is unknown", async () => {
+  const run: CommandRunner = async (command, args) => {
+    const discovery = discoveryResult(command, args);
+    if (discovery) return discovery;
+    throw new Error("write EPIPE");
+  };
+  await assert.rejects(
+    sendCrossMachine("reviewer@workstation", "hi", origin, { run, herdrBin: "herdr" }),
+    /^Error: SSH relay to "workstation" failed: write EPIPE\. The message may or may not have arrived; check before sending it again\.$/,
+  );
 });
 
 test("structured remote failure preserves the reported error", async () => {

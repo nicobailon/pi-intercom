@@ -2048,7 +2048,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
           };
         } catch (remoteError) {
           return {
-            content: [{ type: "text", text: `Explicit cross-machine message to "${to}" was not delivered: ${getErrorMessage(remoteError)}` }],
+            content: [{ type: "text", text: `Explicit cross-machine send to "${to}" failed: ${getErrorMessage(remoteError)}` }],
             details: { error: true, crossMachine: false },
           };
         }
