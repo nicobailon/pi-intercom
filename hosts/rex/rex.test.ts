@@ -62,6 +62,21 @@ test("openRexPane splits the caller's block in its session and types Pi into the
   ]);
 });
 
+test("openRexPane opens a window in the caller's session, or a new session named after the folder, by placement", async () => {
+  const rex = recordingRex((args) => {
+    if (args[0] === "window") return { ok: true, data: { window_id: "window:1", block_ids: [NEW_BLOCK] } };
+    if (args[0] === "new") return { ok: true, data: { session_id: "session:1", initial_windows: [{ window_id: "window:1", block_ids: [NEW_BLOCK] }] } };
+    return { ok: true, data: {} };
+  });
+  assert.equal(await openRexPane({ blockId: CALLER, projectRoot: "/dev/repo", command: "pi", placement: "tab", focus: false, run: rex }), NEW_BLOCK);
+  assert.deepEqual(rex.calls[0], ["window", "new", "repo", "-s", CALLER, "-c", "/dev/repo", "--focus=false", "--json"]);
+  rex.calls.length = 0;
+  assert.equal(await openRexPane({ blockId: CALLER, projectRoot: "/dev/--repo", command: "pi", placement: "space", run: rex }), NEW_BLOCK);
+  // Rex reads a label starting with "-" as an option.
+  assert.deepEqual(rex.calls[0], ["new", "repo", "-c", "/dev/--repo", "--json"]);
+  assert.deepEqual(rex.calls[1], ["send", "-s", NEW_BLOCK, "-b", NEW_BLOCK, "--", "'pi'"]);
+});
+
 test("openRexPane closes the new block when Pi can't be started in it", async () => {
   const rex = recordingRex((args) => {
     if (args[0] === "split") return { ok: true, data: { block_ids: [NEW_BLOCK] } };

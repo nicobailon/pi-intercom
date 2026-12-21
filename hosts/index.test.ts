@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import type { HostLocation } from "../types.ts";
@@ -64,7 +64,7 @@ test("hostName names a kind's host, and shows an unknown kind as it is", () => {
   assert.equal(registry.hostName("tmux"), "tmux");
 });
 
-test("an inherited herdr.projectPlacement \"space\" opens beside the caller in the Herdr TUI and outside any host", { skip: process.platform === "win32" }, async () => {
+test("an inherited herdr.projectPlacement opens beside the caller where it doesn't apply; an explicit projectPlacement a pane can't honor fails", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "pi-intercom-hosts-"));
   const fakeHerdr = path.join(dir, "herdr");
   writeFileSync(fakeHerdr, `#!/bin/sh
@@ -76,15 +76,32 @@ case "$1 $2" in
 esac
 `);
   chmodSync(fakeHerdr, 0o755);
-  const previousBin = process.env.HERDR_BIN;
+  const fakeRex = path.join(dir, "rex");
+  const rexLog = path.join(dir, "rex-calls");
+  writeFileSync(fakeRex, `#!/bin/sh\necho "$2 $3" >> ${JSON.stringify(rexLog)}\necho '{"block_ids":["block:new"],"window_id":"window:new"}'\n`);
+  chmodSync(fakeRex, 0o755);
+  const previous = { HERDR_BIN: process.env.HERDR_BIN, REX_BIN: process.env.REX_BIN };
   process.env.HERDR_BIN = fakeHerdr;
+  process.env.REX_BIN = fakeRex;
+  const launch = { projectRoot: dir, command: "pi", focus: false };
+  const inherited = { inherited: { "herdr-app": "space" as const } };
+  const rexCalls = () => readFileSync(rexLog, "utf-8").trim().split("\n");
   try {
-    for (const env of [{ HERDR_PANE_ID: "p1" }, {}]) {
-      assert.equal(await openPane(env, { projectRoot: dir, command: "pi", placement: "space", focus: false }), "pane-new");
-    }
+    for (const env of [{ HERDR_PANE_ID: "p1" }, {}]) assert.equal(await openPane(env, launch, inherited), "pane-new");
+    assert.equal(await openPane({ REX_BLOCK: "block:caller" }, launch, inherited), "block:new");
+    assert.equal(rexCalls()[0], "split -s");
+
+    await assert.rejects(openPane({ HERDR_PANE_ID: "p1" }, launch, { explicit: "space" }),
+      /^Error: From the Herdr TUI, a project pane can't open as "space", only as "pane"\. Set projectPlacement/);
+    await assert.rejects(openPane({}, launch, { explicit: "tab" }), /^Error: Outside any multiplexer, a project pane can't open as "tab"/);
+    // The top-level key wins over the inherited one, and Rex honors it.
+    assert.equal(await openPane({ REX_BLOCK: "block:caller" }, launch, { ...inherited, explicit: "tab" }), "block:new");
+    assert.equal(rexCalls().at(-3), "window new");
   } finally {
-    if (previousBin === undefined) delete process.env.HERDR_BIN;
-    else process.env.HERDR_BIN = previousBin;
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     rmSync(dir, { recursive: true, force: true });
   }
 });

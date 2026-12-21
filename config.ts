@@ -41,14 +41,14 @@ export interface CrossMachineConfig {
   remoteCommand: string;
 }
 
-export type ProjectPlacement = "pane" | "space";
+export type ProjectPlacement = "pane" | "tab" | "space";
 
 /** How the intercom tool reaches the model: declared, or deferred for codemode scripts. */
 export type ToolExposure = "direct" | "deferred";
 
 export interface HerdrConfig {
-  /** Herdr app: where a project pane opens for a folder outside the caller's space. */
-  projectPlacement: ProjectPlacement;
+  /** Herdr app only: the older placement setting, used when the top-level projectPlacement is unset. */
+  projectPlacement: "pane" | "space";
 }
 
 export interface IntercomConfig {
@@ -93,6 +93,9 @@ export interface IntercomConfig {
 
   /** Cross-machine discovery and SSH relay settings. */
   crossMachine: CrossMachineConfig;
+
+  /** Where a project pane opens; a host that can't open it there fails. Unset: beside the caller, or herdr.projectPlacement in the Herdr app. */
+  projectPlacement?: ProjectPlacement;
 
   herdr: HerdrConfig;
 }
@@ -267,6 +270,14 @@ export function loadConfig(): IntercomConfig {
         }
         config.herdr.projectPlacement = herdr.projectPlacement;
       }
+    }
+
+    if (Object.hasOwn(parsedConfig, "projectPlacement")) {
+      const placement = parsedConfig.projectPlacement;
+      if (placement !== "pane" && placement !== "tab" && placement !== "space") {
+        throw new Error(`"projectPlacement" must be "pane", "tab" or "space"`);
+      }
+      config.projectPlacement = placement;
     }
 
     return config;

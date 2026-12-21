@@ -4,7 +4,7 @@ import { openRexPane } from "./panes.ts";
 
 export const rexHost: PaneHost = {
   name: "Rex",
-  kinds: { rex: { label: "Rex", placements: ["pane"] } },
+  kinds: { rex: { label: "Rex", placements: ["pane", "tab", "space"] } },
   // Rex's own short form, as `rex ls` prints it.
   shortId: (id) => id.slice(-6),
   // Rex sets REX_BLOCK in every terminal it opens.

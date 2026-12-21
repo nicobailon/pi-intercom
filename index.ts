@@ -1952,7 +1952,9 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     }
 
     const beforeSessionIds = new Set(sessions.map((session) => session.id));
-    const projectPane = await openProjectPane({ cwd: targetCwd, focus: options.focus, placement: config.herdr.projectPlacement, signal: options.signal });
+    // herdr.projectPlacement is the Herdr app's older setting; the top-level key applies to every host and wins.
+    const placement = { explicit: config.projectPlacement, inherited: { "herdr-app": config.herdr.projectPlacement } };
+    const projectPane = await openProjectPane({ cwd: targetCwd, focus: options.focus, placement, signal: options.signal });
     const session = await waitForProjectSession(activeClient, {
       projectRoot: projectPane.projectRoot,
       currentSessionId,

@@ -210,6 +210,22 @@ test("loadConfig reads herdr.projectPlacement, defaulting to pane", async () => 
   }
 });
 
+test("loadConfig reads a top-level projectPlacement next to herdr.projectPlacement, unset by default", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
+  try {
+    mkdirSync(join(root, "intercom"), { recursive: true });
+    await withAgentDir(root, () => {
+      assert.equal(loadConfig().projectPlacement, undefined);
+      writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ projectPlacement: "tab", herdr: { projectPlacement: "space" } }));
+      assert.deepEqual([loadConfig().projectPlacement, loadConfig().herdr.projectPlacement], ["tab", "space"]);
+      writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ projectPlacement: "window" }));
+      assert.throws(() => loadConfig(), /"projectPlacement" must be "pane", "tab" or "space"/);
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("loadConfig defaults toolExposure to direct and accepts deferred", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
   try {
