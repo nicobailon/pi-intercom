@@ -91,8 +91,31 @@ export const runCommand: CommandRunner = (command, args, input, timeoutMs) => ne
   }
 });
 
-function relaySupportError(machine: string): Error {
-  return new Error(`Remote pi-intercom on "${machine}" has no compatible relay support and needs upgrading.`);
+function relaySupportError(machine: string, detail?: string): Error {
+  return new Error(`Remote pi-intercom on "${machine}" has no compatible relay support and needs upgrading${detail ? ` (${detail})` : ""}.`);
+}
+
+const UNKNOWN_OUTCOME = "The message may or may not have arrived; check before sending it again.";
+
+function stderrDetail(result: CommandResult): string {
+  return result.stderr.replace(/\s+/g, " ").trim().slice(0, 500).replace(/\.$/, "");
+}
+
+/** The relay printed no JSON, so the failure came from ssh or the remote shell, not from pi-intercom. */
+function relayOutputError(machine: SavedMachine, remoteCommand: string, result: CommandResult, timeoutMs: number): Error {
+  const detail = stderrDetail(result);
+  if (result.timedOut) {
+    return new Error(`SSH relay to "${machine.label}" timed out after ${timeoutMs / 1000} s${detail ? ` (${detail})` : ""}. ${UNKNOWN_OUTCOME}`);
+  }
+  // ssh exits 255 for its own errors: connection, authentication, host key.
+  if (result.code === 255) {
+    return new Error(`ssh to "${machine.label}" failed: ${detail || "exit 255"}. Check that \`ssh ${machine.target}\` connects without a password or host-key prompt. If the connection dropped after the relay started, the message may still have arrived.`);
+  }
+  // POSIX shells exit 127 when the command is not on PATH.
+  if (result.code === 127) {
+    return new Error(`\`${remoteCommand}\` was not found on "${machine.label}" over non-interactive SSH${detail ? ` (${detail})` : ""}. Set crossMachine.remoteCommand to an absolute path. No message was sent.`);
+  }
+  return relaySupportError(machine.label, detail ? `exit ${result.code}: ${detail}` : undefined);
 }
 
 export async function sendCrossMachine(
@@ -117,17 +140,24 @@ export async function sendCrossMachine(
     throw new Error(`Remote discovery for "${target}" failed before relay: ${detail.replace(/\.$/, "")}. No message was sent.`, { cause: error });
   });
   const envelope: CrossMachineEnvelope = { version: 1, target: match.agent.sessionId ?? match.agent.name, text, origin, trust: "ssh-asserted" };
-  const delivered = await run(
-    "ssh",
-    [...DIRECT_SSH_OPTIONS, match.machine.target, `${remoteCommand} relay --envelope-stdin --json`],
-    `${JSON.stringify(envelope)}\n`,
-    deps.deliveryTimeoutMs ?? DELIVERY_TIMEOUT_MS,
-  );
+  const timeoutMs = deps.deliveryTimeoutMs ?? DELIVERY_TIMEOUT_MS;
+  let delivered: CommandResult;
+  try {
+    delivered = await run(
+      "ssh",
+      [...DIRECT_SSH_OPTIONS, match.machine.target, `${remoteCommand} relay --envelope-stdin --json`],
+      `${JSON.stringify(envelope)}\n`,
+      timeoutMs,
+    );
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`SSH relay to "${match.machine.label}" failed: ${detail.replace(/\.$/, "")}. ${UNKNOWN_OUTCOME}`, { cause: error });
+  }
   let response: unknown;
   try {
     response = JSON.parse(delivered.stdout);
   } catch {
-    throw relaySupportError(match.machine.label);
+    throw relayOutputError(match.machine, remoteCommand, delivered, timeoutMs);
   }
   if (!isRecord(response) || typeof response.ok !== "boolean" || ("version" in response && response.version !== 1)) {
     throw relaySupportError(match.machine.label);
