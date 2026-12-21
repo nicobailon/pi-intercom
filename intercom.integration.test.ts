@@ -744,6 +744,30 @@ test("extension keeps retrying after a failed background reconnect", { concurren
   }
 });
 
+test("extension keeps retrying after a failed tool-triggered connect", { concurrency: false }, async () => {
+  const { default: piIntercomExtension } = await import("./index.ts");
+  const harness = createExtensionHarness("tool-retry-worker", { sessionId: "tool-retry-worker-session" });
+  let setup: Awaited<ReturnType<typeof setupClients>> | undefined;
+
+  try {
+    await withIntercomConfig({ brokerCommand: path.join(sharedHomeDir, "missing-broker") }, () => {
+      piIntercomExtension(harness.pi as never);
+    });
+    await harness.emitLifecycle("session_start");
+    // Let the startup connect fail and queue its 1 s retry, then fail a tool connect before that
+    // retry fires: the tool connect cancels the pending retry, so it must queue its own.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const intercomTool = harness.tools.find((tool) => tool.name === "intercom")!;
+    const result = await intercomTool.execute("tool-retry-list", { action: "list" }, new AbortController().signal, undefined, harness.ctx);
+    assert.match(result.content[0]!.text, /^Intercom not connected:/);
+    setup = await setupClients();
+    await waitForSessionByName(setup.planner, "tool-retry-worker", 5000);
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    await setup?.cleanup();
+  }
+});
+
 test("broker keeps a session id with its live holder and releases it from a dead one", { concurrency: false }, async () => {
   const { planner, cleanup } = await setupClients();
   // Registered pids are client-supplied; a sleeping child stands in for another live process.

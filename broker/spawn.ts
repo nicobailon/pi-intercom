@@ -219,14 +219,8 @@ async function brokerEndpointState(): Promise<EndpointState> {
   }
 }
 
-/**
- * How long a broker has to answer `health`. Above one scheduling stall on a loaded machine:
- * the 4 Dec failure was a live broker that missed a 1 s deadline while lanes saturated the CPU.
- */
-function getBrokerProbeTimeoutMs(): number {
-  const raw = Number.parseInt(process.env.PI_INTERCOM_BROKER_PROBE_TIMEOUT_MS ?? "", 10);
-  return Number.isSafeInteger(raw) && raw > 0 ? raw : 3_000;
-}
+// Above one scheduling stall on a loaded machine, where a live broker can miss a 1 s deadline.
+const BROKER_PROBE_TIMEOUT_MS = 3_000;
 
 /**
  * "absent": nothing listens, or whatever owns the endpoint closed or answered without a broker
@@ -256,7 +250,7 @@ export function probeBrokerEndpoint(target: BrokerConnectTarget): Promise<Endpoi
       finish(code === "ENOENT" || code === "ECONNREFUSED" ? "absent" : "unresponsive");
     });
     socket.on("close", () => finish("absent"));
-    const timeout = setTimeout(() => finish("unresponsive"), getBrokerProbeTimeoutMs());
+    const timeout = setTimeout(() => finish("unresponsive"), BROKER_PROBE_TIMEOUT_MS);
   });
 }
 

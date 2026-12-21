@@ -1717,8 +1717,8 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
           reconnectPromiseGeneration = null;
         }
         // scheduleReconnect() skips while reconnectPromise is set, so queue the retry only after
-        // clearing it. Every failed connect queues one: a tool-triggered failure used to leave the
-        // session dark until its next intercom call, which makes a live broker read as a dead one.
+        // clearing it. Every failed connect queues one, because ensureConnected() cancels any
+        // pending retry when it starts.
         if (!client?.isConnected() && getLiveContext(contextAtStart, generationAtStart)) {
           scheduleReconnect();
         }

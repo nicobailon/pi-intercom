@@ -146,12 +146,6 @@ test("isBrokerHealthOkMessage requires the intercom protocol marker", () => {
   assert.equal(isBrokerHealthOkMessage("ok", "req-1"), false);
 });
 
-/**
- * A live broker that misses the health deadline used to be replaced: the client spawned a
- * broker, the child refused to displace the live one, and the caller saw "Intercom broker
- * exited before startup" for a broker that never exited. Only an absent endpoint is now
- * replaceable.
- */
 test("does not spawn a broker while a live one holds the endpoint without answering", async () => {
   // A short runtime path: a unix socket address is limited to ~100 bytes.
   const root = mkdtempSync("/tmp/piic-silent-");
@@ -161,7 +155,6 @@ test("does not spawn a broker while a live one holds the endpoint without answer
   const fakeTsxLoader = path.join(extensionDir, "node_modules", "tsx", "dist", "loader.mjs");
   const agentDir = path.join(root, "a");
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-  const previousProbeTimeout = process.env.PI_INTERCOM_BROKER_PROBE_TIMEOUT_MS;
   let server: net.Server | undefined;
 
   try {
@@ -170,7 +163,7 @@ test("does not spawn a broker while a live one holds the endpoint without answer
     mkdirSync(path.join(agentDir, "intercom"), { recursive: true });
     writeFileSync(path.join(extensionDir, "package.json"), JSON.stringify({ type: "module" }));
     // A spawn would run this loader; the marker proves the spawn attempt, not the exit.
-    writeFileSync(fakeTsxLoader, `require("fs").writeFileSync(${JSON.stringify(markerPath)}, "spawned");\nprocess.exit(1);\n`);
+    writeFileSync(fakeTsxLoader, `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(markerPath)}, "spawned");\nprocess.exit(1);\n`);
 
     const sourceDir = path.dirname(fileURLToPath(import.meta.url));
     for (const fileName of ["spawn.ts", "framing.ts", "paths.ts"]) {
@@ -184,18 +177,16 @@ test("does not spawn a broker while a live one holds the endpoint without answer
     writeFileSync(path.join(agentDir, "intercom", "broker.pid"), `${process.pid}\n`);
 
     process.env.PI_CODING_AGENT_DIR = agentDir;
-    process.env.PI_INTERCOM_BROKER_PROBE_TIMEOUT_MS = "150";
     const moduleUrl = `${pathToFileURL(path.join(brokerDir, "spawn.ts")).href}?case=${Date.now()}`;
     const imported = await import(moduleUrl) as typeof import("./spawn.ts");
 
-    await imported.spawnBrokerIfNeeded("npx", ["--no-install", "tsx"]);
+    const outcome = await imported.spawnBrokerIfNeeded("npx", ["--no-install", "tsx"]).then(() => "resolved", (error: Error) => error.message);
     assert.equal(existsSync(markerPath), false, "no broker may be spawned over a live one");
+    assert.equal(outcome, "resolved");
   } finally {
     server?.close();
     if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-    if (previousProbeTimeout === undefined) delete process.env.PI_INTERCOM_BROKER_PROBE_TIMEOUT_MS;
-    else process.env.PI_INTERCOM_BROKER_PROBE_TIMEOUT_MS = previousProbeTimeout;
     rmSync(root, { recursive: true, force: true });
   }
 });
