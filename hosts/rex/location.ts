@@ -58,8 +58,15 @@ export async function locateRex(
     if (located.has(blockId)) continue;
     const inspected = await read(blockId);
     if (inspected.ok === false) {
-      located.set(blockId, unavailable(blockId, inspected.reason, inspected.message));
-      continue;
+      if (inspected.reason === "pane_missing" || inspected.reason === "invalid_response") {
+        located.set(blockId, unavailable(blockId, inspected.reason, inspected.message));
+        continue;
+      }
+      // Not about this block (no server, a hung one, a failed run): the rest would fail the same way, each after its own timeout.
+      for (const other of blockIds) {
+        if (!located.has(other)) located.set(other, unavailable(other, inspected.reason, inspected.message));
+      }
+      break;
     }
     const view = record(inspected.data);
     if (typeof view?.session_id !== "string" || typeof view.label !== "string" || !records(view.windows)) {

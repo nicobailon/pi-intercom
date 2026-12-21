@@ -89,6 +89,7 @@ test("locateRex reads session and window live, with one inspect per Rex session"
 
 test("locateRex reports a closed block, a stopped server, a missing rex and an unreadable answer", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-intercom-rex-"));
+  const previous = process.env.REX_BIN;
   const reason = async (script: string) => {
     const located = (await withRexBin(dir, script, () => locateRex([lookup("hosted", CALLER)]))).get("hosted");
     return located?.status === "unavailable" ? located.reason : located?.status;
@@ -102,7 +103,21 @@ test("locateRex reports a closed block, a stopped server, a missing rex and an u
     process.env.REX_BIN = join(dir, "absent");
     assert.equal((await runRex(["ls"], { timeoutMs: 5_000, json: false }) as { reason?: string }).reason, "rex_unavailable");
   } finally {
-    delete process.env.REX_BIN;
+    if (previous === undefined) delete process.env.REX_BIN;
+    else process.env.REX_BIN = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a Rex server that never answers fails every listed block after one inspect, not one timeout per block", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-intercom-rex-hung-"));
+  const log = join(dir, "calls");
+  try {
+    // exec: the timeout kill must reach the sleeping process, or its open stdout keeps the call waiting.
+    const located = await withRexBin(dir, `echo "$@" >> ${JSON.stringify(log)}\nexec sleep 10`, () => locateRex([lookup("a", CALLER), lookup("b", NEIGHBOR)]));
+    assert.equal(readFileSync(log, "utf-8").trim().split("\n").length, 1);
+    assert.deepEqual([...located.values()].map((location) => location.status === "unavailable" && location.reason), ["command_failed", "command_failed"]);
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
