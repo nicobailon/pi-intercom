@@ -20,12 +20,7 @@ export interface ProjectLaunch {
 }
 
 /** One session whose live place a host is asked for. */
-export interface HostLookup {
-  sessionId: string;
-  pane: HostPane;
-  sessionFile?: string;
-  apiSocket?: string;
-}
+export type HostLookup = DetectedPane & { sessionId: string };
 
 /**
  * A multiplexer pi-intercom can open project panes in and locate sessions in.
@@ -35,7 +30,6 @@ export interface HostLookup {
 export interface PaneHost {
   /** The `hostPane.kind` values this host registers, each with its name for people and the placements its panes can open. */
   kinds: Readonly<Record<string, { label: string; placements: readonly ProjectPlacement[] }>>;
-  /** Its name, as people know it. */
   name: string;
   /** A shorter form of one of its IDs, for views too narrow for the full one. */
   shortId?(id: string): string;
@@ -43,6 +37,6 @@ export interface PaneHost {
   detect(env: NodeJS.ProcessEnv, pi: { sessionFile?: string }): DetectedPane | undefined;
   /** Open a pane for the project beside `from`, start the command in it, and return the new pane's ID. */
   open(from: HostPane, launch: ProjectLaunch): Promise<string>;
-  /** One live location per session given, keyed by session ID; a failure is an unavailable location, for that session only. */
+  /** One live location per session given, keyed by session ID; a failure is an unavailable location, never a throw. */
   locate(sessions: readonly HostLookup[]): Promise<ReadonlyMap<string, HostLocation>>;
 }

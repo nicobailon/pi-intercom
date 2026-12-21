@@ -644,9 +644,8 @@ export class IntercomClient extends EventEmitter {
       try {
         writeMessage(socket, { type: "list", requestId });
       } catch (error) {
-        clearDeadline();
         this.pendingLists.delete(requestId);
-        reject(toError(error));
+        wrappedReject(toError(error));
       }
     });
   }
@@ -697,9 +696,8 @@ export class IntercomClient extends EventEmitter {
       try {
         writeMessage(socket, { type: "send", to, message, ...(targetId && targetEpoch ? { targetId, targetEpoch } : {}) });
       } catch (error) {
-        clearDeadline();
         this.pendingSends.delete(messageId);
-        reject(toError(error));
+        wrappedReject(toError(error));
       }
     });
 
@@ -753,9 +751,8 @@ export class IntercomClient extends EventEmitter {
       try {
         writeMessage(socket, { type: "cancel_message", messageId });
       } catch (error) {
-        clearDeadline();
         this.pendingSends.delete(messageId);
-        reject(toError(error));
+        wrappedReject(toError(error));
       }
     });
   }

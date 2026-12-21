@@ -22,6 +22,8 @@ const INTERCOM_DIR = getIntercomDirPath();
 const EXTENSION_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BROKER_SPAWN_LOCK = join(INTERCOM_DIR, "broker.spawn.lock");
 const BROKER_STARTUP_STDERR_LIMIT = 4_000;
+// Longer than one scheduling stall on a loaded machine, so a live broker is not called unresponsive.
+const BROKER_PROBE_TIMEOUT_MS = 3_000;
 
 type BrokerLaunchSpec = {
   command: string;
@@ -129,10 +131,8 @@ function toError(error: unknown): Error {
 export async function spawnBrokerIfNeeded(brokerCommand: string, brokerArgs: string[]): Promise<void> {
   ensureIntercomRuntimeDir(INTERCOM_DIR);
 
-  // Only an absent endpoint may be replaced. A broker that holds the endpoint but does not
-  // answer within the probe deadline is wedged, not absent: spawning over it makes the child
-  // refuse ("Refusing to replace live intercom broker process …") and hands the caller an
-  // error about a broker that never exited.
+  // Only an absent endpoint may be replaced: a broker that holds it without answering is wedged,
+  // and a child spawned over it would refuse to replace it.
   if (await brokerEndpointState() !== "absent") {
     return;
   }
@@ -218,9 +218,6 @@ async function brokerEndpointState(): Promise<EndpointState> {
     return "absent";
   }
 }
-
-// Longer than one scheduling stall on a loaded machine, so a live broker is not called unresponsive.
-const BROKER_PROBE_TIMEOUT_MS = 3_000;
 
 /**
  * "absent": nothing listens, or whatever owns the endpoint closed or answered without a broker

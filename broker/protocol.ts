@@ -1,30 +1,21 @@
-import type {
-  Attachment,
-  Message,
-  MessageControl,
-  MessageProvenance,
-  MessageReceipt,
-  MessageReceiptStatus,
-  SessionInfo,
-  SessionRegistration,
+import {
+  HERDR_LOCATION_REASONS,
+  type Attachment,
+  type Message,
+  type MessageControl,
+  type MessageProvenance,
+  type MessageReceipt,
+  type MessageReceiptStatus,
+  type SessionInfo,
+  type SessionRegistration,
 } from "../types.ts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isHerdrLocation(value: unknown): boolean {
-  if (!isRecord(value)) return false;
-  if (value.status === "not_hosted") return true;
-  if (value.status === "unavailable") {
-    return typeof value.paneId === "string"
-      && (value.reason === "herdr_unavailable"
-        || value.reason === "unsupported"
-        || value.reason === "command_failed"
-        || value.reason === "pane_missing"
-        || value.reason === "invalid_response")
-      && (value.detail === undefined || typeof value.detail === "string");
-  }
+/** A current location's place, the same in herdrLocation and hostLocation. */
+function isCurrentPlace(value: Record<string, unknown>): boolean {
   if (value.status !== "current" || !isRecord(value.workspace) || !isRecord(value.tab)) return false;
   return typeof value.workspace.id === "string"
     && typeof value.workspace.label === "string"
@@ -32,6 +23,17 @@ function isHerdrLocation(value: unknown): boolean {
     && typeof value.tab.label === "string"
     && typeof value.paneId === "string"
     && typeof value.refreshedAt === "number";
+}
+
+function isHerdrLocation(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (value.status === "not_hosted") return true;
+  if (value.status === "unavailable") {
+    return typeof value.paneId === "string"
+      && HERDR_LOCATION_REASONS.some((reason) => reason === value.reason)
+      && (value.detail === undefined || typeof value.detail === "string");
+  }
+  return isCurrentPlace(value);
 }
 
 // Any kind and any reason: a newer peer's host must not get its registration or roster refused.
@@ -48,12 +50,7 @@ function isHostLocation(value: unknown): boolean {
   if (value.status === "unavailable") {
     return typeof value.reason === "string" && (value.detail === undefined || typeof value.detail === "string");
   }
-  if (value.status !== "current" || !isRecord(value.workspace) || !isRecord(value.tab)) return false;
-  return typeof value.workspace.id === "string"
-    && typeof value.workspace.label === "string"
-    && typeof value.tab.id === "string"
-    && typeof value.tab.label === "string"
-    && typeof value.refreshedAt === "number";
+  return isCurrentPlace(value);
 }
 
 function isMessageReceiptStatus(value: unknown): value is MessageReceiptStatus {

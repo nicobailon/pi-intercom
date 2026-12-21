@@ -1,36 +1,20 @@
-import type { HerdrClient } from "./client.ts";
-import { createHerdrClient } from "./client.ts";
+import { APP_MISSING, createHerdrClient, type HerdrClient, type HerdrResult } from "./client.ts";
 import type { HerdrLocation, HostLocation } from "../../types.ts";
 import type { HostLookup } from "../host.ts";
 
 type RecordValue = Record<string, unknown>;
+type Located = Exclude<HerdrLocation, { status: "not_hosted" }>;
 
-type SnapshotResult = Awaited<ReturnType<HerdrClient["run"]>>;
+// Concurrent lists share one in-flight Herdr read; a settled one is never reused, so a moved pane re-resolves.
+const inFlight = new Map<string, Promise<HerdrResult<unknown>>>();
 
-// In-flight snapshots by Herdr API socket; `undefined` is the Herdr session in this process's environment.
-const activeSnapshots = new Map<string | undefined, Promise<SnapshotResult>>();
-
-function readSnapshot(client: HerdrClient, socketPath: string | undefined): Promise<SnapshotResult> {
-  return client.run(["api", "snapshot"], { timeoutMs: 3_000, ...(socketPath ? { env: { HERDR_SOCKET_PATH: socketPath } } : {}) });
-}
-
-function readCurrentSnapshot(client: HerdrClient, socketPath: string | undefined): Promise<SnapshotResult> {
-  const active = activeSnapshots.get(socketPath);
+function shared(key: string, read: () => Promise<HerdrResult<unknown>>): Promise<HerdrResult<unknown>> {
+  const active = inFlight.get(key);
   if (active) return active;
-  const snapshot = readSnapshot(client, socketPath);
-  activeSnapshots.set(socketPath, snapshot);
-  void snapshot.finally(() => { activeSnapshots.delete(socketPath); });
-  return snapshot;
-}
-
-let activeAppListing: Promise<SnapshotResult> | undefined;
-
-/** One `herdr-app ls` per concurrent list burst; a settled listing is never reused. */
-function readCurrentAppListing(client: HerdrClient): Promise<SnapshotResult> {
-  if (activeAppListing) return activeAppListing;
-  activeAppListing = client.run(["ls"], { timeoutMs: 3_000 });
-  void activeAppListing.finally(() => { activeAppListing = undefined; });
-  return activeAppListing;
+  const started = read();
+  inFlight.set(key, started);
+  void started.finally(() => inFlight.delete(key));
+  return started;
 }
 
 function record(value: unknown): RecordValue | undefined {
@@ -44,12 +28,10 @@ function stringField(value: unknown, key: string): string | undefined {
 
 function recordsField(value: unknown, key: string): RecordValue[] | undefined {
   const items = record(value)?.[key];
-  return Array.isArray(items) && items.every((item) => record(item) !== undefined)
-    ? items as RecordValue[]
-    : undefined;
+  return Array.isArray(items) && items.every((item): item is RecordValue => record(item) !== undefined) ? items : undefined;
 }
 
-function unavailable(paneId: string, reason: Extract<HerdrLocation, { status: "unavailable" }>['reason'], detail?: string): HerdrLocation {
+function unavailable(paneId: string, reason: Extract<HerdrLocation, { status: "unavailable" }>["reason"], detail?: string): Located {
   return { status: "unavailable", paneId, reason, ...(detail ? { detail } : {}) };
 }
 
@@ -68,17 +50,17 @@ export async function locateHerdr(sessions: readonly HostLookup[], options: Loca
   const tui = sessions.filter((session) => session.pane.kind === "herdr-tui");
   const app = sessions.filter((session) => session.pane.kind === "herdr-app");
   const [tuiLocations, appLocations] = await Promise.all([
-    tui.length > 0 ? resolveTuiLocations(tui, options) : new Map<string, HerdrLocation>(),
-    app.length > 0 ? resolveAppLocations(app, options) : new Map<string, HerdrLocation>(),
+    tui.length > 0 ? resolveTuiLocations(tui, options) : new Map<string, Located>(),
+    app.length > 0 ? resolveAppLocations(app, options) : new Map<string, Located>(),
   ]);
   const kinds = new Map(sessions.map((session) => [session.sessionId, session.pane.kind]));
-  return new Map([...tuiLocations, ...appLocations].map(([sessionId, location]) => [sessionId, { ...location, kind: kinds.get(sessionId)! } as HostLocation]));
+  return new Map([...tuiLocations, ...appLocations].map(([sessionId, location]): [string, HostLocation] => [sessionId, { ...location, kind: kinds.get(sessionId)! }]));
 }
 
-async function resolveAppLocations(sessions: readonly HostLookup[], options: LocationOptions): Promise<Map<string, HerdrLocation>> {
-  const client = options.appClient ?? createHerdrClient({ bin: "herdr-app", missingMessage: "'herdr-app' is not on PATH." });
-  const result = await readCurrentAppListing(client);
-  const locate = (fn: (terminalId: string) => HerdrLocation) => new Map(sessions.map((session) => [session.sessionId, fn(session.pane.id)]));
+async function resolveAppLocations(sessions: readonly HostLookup[], options: LocationOptions): Promise<Map<string, Located>> {
+  const client = options.appClient ?? createHerdrClient({ bin: "herdr-app", missingMessage: APP_MISSING });
+  const result = await shared("ls", () => client.run(["ls"], { timeoutMs: 3_000 }));
+  const locate = (fn: (terminalId: string) => Located) => new Map(sessions.map((session) => [session.sessionId, fn(session.pane.id)]));
   if (result.ok === false) {
     const reason = result.error.code === "HERDR_UNAVAILABLE" ? "herdr_unavailable" : "command_failed";
     return locate((terminalId) => unavailable(terminalId, reason, result.error.message));
@@ -87,7 +69,7 @@ async function resolveAppLocations(sessions: readonly HostLookup[], options: Loc
   if (!spaces) return locate((terminalId) => unavailable(terminalId, "invalid_response", "herdr-app ls omitted spaces."));
 
   const refreshedAt = (options.now ?? Date.now)();
-  const byTerminal = new Map<string, HerdrLocation>();
+  const byTerminal = new Map<string, Located>();
   for (const space of spaces) {
     const spaceId = stringField(space, "id");
     for (const tab of recordsField(space, "tabs") ?? []) {
@@ -111,22 +93,19 @@ async function resolveAppLocations(sessions: readonly HostLookup[], options: Loc
     ?? unavailable(terminalId, "pane_missing", "The hosted Pi terminal is not shown in the Herdr window."));
 }
 
-async function resolveTuiLocations(sessions: readonly HostLookup[], options: LocationOptions): Promise<Map<string, HerdrLocation>> {
+async function resolveTuiLocations(sessions: readonly HostLookup[], options: LocationOptions): Promise<Map<string, Located>> {
   const client = options.client ?? createHerdrClient();
   // Each named Herdr session is its own server with its own socket and its own
   // workspace-qualified pane ids, so a session is only looked up in the
   // snapshot of the Herdr session it registered.
   const locators = new Map(await Promise.all([...new Set(sessions.map((session) => session.apiSocket))].map(async (socketPath) => {
-    // Injected clients remain isolated for deterministic tests. Production calls
-    // share only an already-in-flight snapshot, collapsing concurrent list bursts
-    // without caching a result for a later request.
-    const snapshotResult = await (options.client ? readSnapshot(client, socketPath) : readCurrentSnapshot(client, socketPath));
+    const snapshotResult = await shared(`snapshot:${socketPath ?? ""}`, () => client.run(["api", "snapshot"], { timeoutMs: 3_000, ...(socketPath ? { env: { HERDR_SOCKET_PATH: socketPath } } : {}) }));
     return [socketPath, snapshotLocator(snapshotResult, options)] as const;
   })));
   return new Map(sessions.map((session) => [session.sessionId, locators.get(session.apiSocket)!(session)]));
 }
 
-function snapshotLocator(snapshotResult: SnapshotResult, options: LocationOptions): (session: HostLookup) => HerdrLocation {
+function snapshotLocator(snapshotResult: HerdrResult<unknown>, options: LocationOptions): (session: HostLookup) => Located {
   if (snapshotResult.ok === false) {
     const reason = snapshotResult.error.code === "HERDR_UNAVAILABLE"
       ? "herdr_unavailable"

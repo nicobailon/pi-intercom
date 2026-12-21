@@ -48,7 +48,7 @@ export type ToolExposure = "direct" | "deferred";
 
 export interface HerdrConfig {
   /** Herdr app only: the older placement setting, used when the top-level projectPlacement is unset. */
-  projectPlacement: "pane" | "space";
+  projectPlacement: Exclude<ProjectPlacement, "tab">;
 }
 
 export interface IntercomConfig {
@@ -275,7 +275,7 @@ export function loadConfig(): IntercomConfig {
     if (Object.hasOwn(parsedConfig, "projectPlacement")) {
       const placement = parsedConfig.projectPlacement;
       if (placement !== "pane" && placement !== "tab" && placement !== "space") {
-        throw new Error(`"projectPlacement" must be "pane", "tab" or "space"`);
+        throw new Error(`"projectPlacement" must be "pane", "tab", or "space"`);
       }
       config.projectPlacement = placement;
     }

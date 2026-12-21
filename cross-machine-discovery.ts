@@ -32,8 +32,7 @@ export interface DiscoveryDeps {
   discoveryTimeoutMs?: number;
 }
 
-// A password or host-key prompt must fail instead of taking over Pi's terminal.
-// ssh reads prompts from the controlling terminal even when stdin is a pipe, so every ssh call needs these.
+// ssh prompts on the controlling terminal even when stdin is a pipe; batch mode makes a password or host-key prompt fail instead of taking over Pi's terminal.
 export const DIRECT_SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"];
 // The agent supplies this host, so it must not start with "-" (ssh would read it as an option).
 const SSH_HOST = /^[A-Za-z0-9_.][A-Za-z0-9_.-]*$/;

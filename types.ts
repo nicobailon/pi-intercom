@@ -14,27 +14,17 @@ export interface DeliveryDetails {
   demoted?: "late_reply";
 }
 
+/** The reasons an older peer's validator accepts in herdrLocation; any other fails its whole roster. */
+export const HERDR_LOCATION_REASONS = ["herdr_unavailable", "unsupported", "command_failed", "pane_missing", "invalid_response"] as const;
+
 export type HerdrLocation =
-  | {
-      status: "current";
-      workspace: { id: string; label: string };
-      tab: { id: string; label: string };
-      paneId: string;
-      /** Time when the broker requested the live Herdr snapshot. */
-      refreshedAt: number;
-    }
+  | Omit<Extract<HostLocation, { status: "current" }>, "kind">
   | { status: "not_hosted" }
-  | {
-      status: "unavailable";
-      paneId: string;
-      reason: "herdr_unavailable" | "unsupported" | "command_failed" | "pane_missing" | "invalid_response";
-      detail?: string;
-    };
+  | { status: "unavailable"; paneId: string; reason: (typeof HERDR_LOCATION_REASONS)[number]; detail?: string };
 
 /**
  * The pane a session runs in, in its host's own form: `kind` names the host
- * and pane type ("herdr-tui", "herdr-app"), `id` the pane. Any kind is
- * accepted, so a newer peer's host doesn't get its registration or roster refused.
+ * and pane type ("herdr-tui", "herdr-app", "rex"), `id` the pane.
  */
 export interface HostPane {
   kind: string;

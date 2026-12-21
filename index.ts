@@ -1,4 +1,4 @@
-import { BorderedLoader, defineTool, VERSION, type BoundaryContextPreview, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { BorderedLoader, defineTool, VERSION, type BoundaryContextPreview, type ExtensionAPI, type ExtensionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { randomUUID } from "crypto";
 import { Type } from "typebox";
@@ -178,30 +178,14 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// Pi 1.2.0 runs before_agent_start for sendMessage({ triggerTurn: true }) turns (pi#5581) and marks
-// the session busy as soon as such a run starts. An unparseable version counts as older Pi.
-function triggerTurnRunsPromptLifecycle(piVersion: string): boolean {
+/** An unparseable version counts as older Pi. */
+function piAtLeast(piVersion: string, major: number, minor: number): boolean {
   const match = /^(\d+)\.(\d+)\./.exec(piVersion);
-  if (!match) return false;
-  const major = Number(match[1]);
-  return major > 1 || (major === 1 && Number(match[2]) >= 2);
+  return match !== null && (Number(match[1]) > major || (Number(match[1]) === major && Number(match[2]) >= minor));
 }
 
-// Pi's steering queue is cleared by Esc, Alt+Up and tree navigation (interactive restoreQueuedMessagesToEditor ->
-// clearQueue -> agent.clearAllQueues), which dropped a peer message steered into a busy run without a trace. Pi 0.84.4
-// holds a custom message sent with triggerTurn: false during a run and appends it at the next turn boundary or as the
-// run ends, also after an abort (pi#8537), and 0.87.0 added agent_before_settle, where a run can take one more turn.
-// An unparseable version counts as older Pi.
-function busyMessagesWaitForBoundary(piVersion: string): boolean {
-  const match = /^(\d+)\.(\d+)\./.exec(piVersion);
-  if (!match) return false;
-  const major = Number(match[1]);
-  return major > 0 || Number(match[2]) >= 87;
-}
-
-function isIntercomContextMessage(message: unknown): boolean {
-  const candidate = message as { role?: unknown; customType?: unknown } | null;
-  return candidate?.role === "custom" && candidate.customType === "intercom_message";
+function isIntercomContextMessage(message: BoundaryContextPreview["pendingMessages"][number]): boolean {
+  return message.role === "custom" && message.customType === "intercom_message";
 }
 
 /** An intercom message after the last assistant message in the context, or one Pi has not appended yet. */
@@ -215,15 +199,9 @@ function hasUnreadIntercomMessage(context: BoundaryContextPreview): boolean {
  * The same check on the session branch, for an idle session with no boundary preview. Branch entries, unlike context
  * messages, keep a message that a compaction summarized.
  */
-function branchHasUnreadIntercomMessage(entries: readonly unknown[]): boolean {
-  const lastReply = entries.findLastIndex((entry) => {
-    const candidate = entry as { type?: unknown; message?: { role?: unknown } } | null;
-    return candidate?.type === "message" && candidate.message?.role === "assistant";
-  });
-  return entries.slice(lastReply + 1).some((entry) => {
-    const candidate = entry as { type?: unknown; customType?: unknown } | null;
-    return candidate?.type === "custom_message" && candidate.customType === "intercom_message";
-  });
+function branchHasUnreadIntercomMessage(entries: readonly SessionEntry[]): boolean {
+  const lastReply = entries.findLastIndex((entry) => entry.type === "message" && entry.message.role === "assistant");
+  return entries.slice(lastReply + 1).some((entry) => entry.type === "custom_message" && entry.customType === "intercom_message");
 }
 
 export function explicitCrossMachineSendRestriction(
@@ -757,8 +735,14 @@ function getNamePollMs(): number {
 }
 export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSION) {
   let client: IntercomClient | null = null;
-  const wakeWithTriggerTurn = triggerTurnRunsPromptLifecycle(piVersion);
-  const busyWaitsForBoundary = busyMessagesWaitForBoundary(piVersion);
+  // Pi 1.2.0 runs before_agent_start for sendMessage({ triggerTurn: true }) turns (pi#5581) and marks
+  // the session busy as soon as such a run starts.
+  const wakeWithTriggerTurn = piAtLeast(piVersion, 1, 2);
+  // Pi's steering queue is cleared by Esc, Alt+Up and tree navigation, which dropped a peer message steered into
+  // a busy run without a trace. Pi 0.84.4 holds a custom message sent with triggerTurn: false during a run and
+  // appends it at the next turn boundary or as the run ends, also after an abort (pi#8537), and 0.87.0 added
+  // agent_before_settle, where a run can take one more turn.
+  const busyWaitsForBoundary = piAtLeast(piVersion, 0, 87);
   const config: IntercomConfig = loadConfig();
   let noWakeTimer: NodeJS.Timeout | null = null;
   const askTimeoutMs = getAskTimeoutMs();
@@ -1441,14 +1425,13 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       startTurn
         ? { triggerTurn: true }
         : trigger ? undefined
-        // A busy session: not the steering queue, which Esc clears.
         : delivery === "steer" && busyWaitsForBoundary ? { triggerTurn: false }
         : { deliverAs: "steer" }
     );
     // Only a message that would have started a turn without noWake: inboundTrigger still applies.
     if (delivery === "trigger" && !trigger && entry.message.noWake && config.noWakeDelayMs !== undefined
-      && shouldTriggerInboundMessage({ ...entry, message: { ...entry.message, noWake: false } }, forceTrigger)) {
-      scheduleNoWakeWake(generation);
+      && shouldTriggerInboundMessage({ ...entry, message: { ...entry.message, noWake: false } })) {
+      scheduleNoWakeWake(generation, config.noWakeDelayMs);
     }
     // Pi before 1.2.0 skips before_agent_start for sendMessage({ triggerTurn: true }) turns (pi#5581),
     // so wake an idle session there with a user prompt that runs the normal prompt lifecycle.
@@ -1464,7 +1447,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
   }
   // noWakeDelayMs: a noWake message that an idle session took without a turn starts one after the delay, unless a turn
   // has read it by then. Messages that come meanwhile share the one wake.
-  function scheduleNoWakeWake(generation: number, delayMs = config.noWakeDelayMs): void {
+  function scheduleNoWakeWake(generation: number, delayMs: number): void {
     if (noWakeTimer) return;
     noWakeTimer = setTimeout(() => {
       noWakeTimer = null;
@@ -1473,7 +1456,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       // Busy without a run (compaction), or another wake on its way: look again later, at least 100 ms on so a 0 delay
       // cannot spin. A run start clears the timer.
       if (!ctx.isIdle() || isIdleWakePending(ctx.sessionManager)) {
-        scheduleNoWakeWake(generation, Math.max(delayMs ?? 0, 100));
+        scheduleNoWakeWake(generation, Math.max(delayMs, 100));
         return;
       }
       if (!branchHasUnreadIntercomMessage(ctx.sessionManager.getBranch())) return;
@@ -1485,9 +1468,6 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       pi.sendUserMessage("New intercom message above.", { deliverAs: "steer" });
     }, delayMs);
     noWakeTimer.unref();
-  }
-  function sendIncomingBrokerMessage(entry: InboundMessageEntry, delivery: "trigger" | "steer", generation = runtimeGeneration): void {
-    sendIncomingMessage(entry, delivery, generation);
   }
   function deliverIncomingBrokerMessage(entry: InboundMessageEntry, ctx: ExtensionContext, generation: number): void {
     const activeContext = getLiveContext(ctx, generation);
@@ -1514,10 +1494,10 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
         }
         return;
       }
-      sendIncomingBrokerMessage(entry, "steer", generation);
+      sendIncomingMessage(entry, "steer", generation);
       return;
     }
-    sendIncomingBrokerMessage(entry, "trigger", generation);
+    sendIncomingMessage(entry, "trigger", generation);
   }
   function flushHeldInboundMessages(ctx: ExtensionContext, generation: number): void {
     if (!getLiveContext(ctx, generation)) return;
@@ -1717,9 +1697,8 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
         return;
       }
       reconnectAttempt += 1;
-      void ensureConnected().catch(() => {
-        // ensureConnected() already queued the next retry.
-      });
+      // ensureConnected() already queued the next retry.
+      void ensureConnected().catch(() => undefined);
     }, getReconnectDelayMs());
   }
   function reportSessionHeld(ctx: ExtensionContext, generation: number, error: IntercomSessionHeldError): void {
@@ -1944,11 +1923,11 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       targetCwd,
       ...(options.to ? { to: options.to } : {}),
     });
-    if (existing.kind === "found" && existing.session) {
+    if (existing.kind === "found") {
       return sessionDeliveryTarget(existing.session, sessions);
     }
     if (!options.openProjectPaneIfMissing) {
-      throw new Error(`${existing.reason ?? `No intercom session is connected in ${targetCwd}.`} If the user wants a long-lived peer there in its own ${hostNames()} pane, pass openProjectPaneIfMissing: true; otherwise tell the user no session is running there.`);
+      throw new Error(`${existing.reason} If the user wants a long-lived peer there in its own ${hostNames()} pane, pass openProjectPaneIfMissing: true; otherwise tell the user no session is running there.`);
     }
 
     const beforeSessionIds = new Set(sessions.map((session) => session.id));
@@ -2245,9 +2224,8 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       if (!getLiveContext(ctx, startupGeneration)) {
         return;
       }
-      void ensureConnected().catch(() => {
-        // ensureConnected() already queued the next retry.
-      });
+      // ensureConnected() already queued the next retry.
+      void ensureConnected().catch(() => undefined);
     }, 0);
   }
   function emitResultDelivery(requestId: string | undefined, delivered: boolean, error?: unknown): void {
@@ -2392,12 +2370,12 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       && event.message.stopReason !== "aborted" && event.message.stopReason !== "error"
       && heldInboundMessages.length > 0 && agentRunning
       && !ctx.isIdle() && !ctx.hasPendingMessages() && getLiveContext(ctx)) {
-      sendIncomingBrokerMessage(heldInboundMessages.shift()!, "steer", runtimeGeneration);
+      sendIncomingMessage(heldInboundMessages.shift()!, "steer");
       if (heldInboundMessages.length === 0) clearHeldInboundTimer();
     }
   });
-  // A message Pi appended as a busy run ended (busyWaitsForBoundary) would otherwise wait for the next prompt. Like the
-  // steering queue before it, this also continues a run that ended in a provider error. Pi skips this boundary after Esc.
+  // A message Pi appended as a busy run ended (busyWaitsForBoundary) would otherwise wait for the next prompt. As the
+  // steering queue did, this also continues a run that ended in a provider error. Pi skips this boundary after Esc.
   pi.on("agent_before_settle", (event) => {
     if (!busyWaitsForBoundary || !getLiveContext()) return undefined;
     return event.context.canContinue && hasUnreadIntercomMessage(event.context) ? { continue: true } : undefined;
