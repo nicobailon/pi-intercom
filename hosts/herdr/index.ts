@@ -5,7 +5,6 @@ import { currentHerdrHost, openHerdrAppPane, openHerdrTuiPane } from "./panes.ts
 /** Herdr, TUI and desktop app. The TUI joins its panes on the Pi session file; the app's terminal address is stable. */
 export const herdrHost: PaneHost = {
   name: "Herdr",
-  // The TUI only splits beside the caller; the app's window can also open a space.
   kinds: {
     "herdr-tui": { label: "the Herdr TUI", placements: ["pane"] },
     "herdr-app": { label: "the Herdr app", placements: ["pane", "space"] },

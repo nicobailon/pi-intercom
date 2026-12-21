@@ -1,8 +1,6 @@
 import type { ProjectPlacement } from "../config.ts";
 import type { HostLocation, HostPane } from "../types.ts";
 
-export type { HostLocation, HostPane, ProjectPlacement };
-
 /** The pane this process runs in, and what only the broker may see about it. */
 export interface DetectedPane {
   pane: HostPane;
