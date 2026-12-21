@@ -1,4 +1,4 @@
-import { BorderedLoader, defineTool, VERSION, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { BorderedLoader, defineTool, VERSION, type BoundaryContextPreview, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { randomUUID } from "crypto";
 import { Type } from "typebox";
@@ -202,10 +202,10 @@ function isIntercomContextMessage(message: unknown): boolean {
 }
 
 /** An intercom message after the last assistant message in the context, or one Pi has not appended yet. */
-function hasUnreadIntercomMessage(context: { contextMessages?: readonly unknown[]; pendingMessages?: readonly unknown[] }): boolean {
-  const messages = context.contextMessages ?? [];
-  const lastReply = messages.findLastIndex((message) => (message as { role?: unknown } | null)?.role === "assistant");
-  return messages.slice(lastReply + 1).some(isIntercomContextMessage) || (context.pendingMessages ?? []).some(isIntercomContextMessage);
+function hasUnreadIntercomMessage(context: BoundaryContextPreview): boolean {
+  const messages = context.contextMessages;
+  const lastReply = messages.findLastIndex((message) => message.role === "assistant");
+  return messages.slice(lastReply + 1).some(isIntercomContextMessage) || context.pendingMessages.some(isIntercomContextMessage);
 }
 
 export function explicitCrossMachineSendRestriction(
@@ -1439,8 +1439,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       startTurn
         ? { triggerTurn: true }
         : trigger ? undefined
-        // A busy session: not Pi's steering queue, which Esc clears. Pi appends the message at the next turn boundary,
-        // or as the run ends, and agent_before_settle below gives the run one more turn to read it.
+        // A busy session: not the steering queue, which Esc clears.
         : delivery === "steer" && busyWaitsForBoundary ? { triggerTurn: false }
         : { deliverAs: "steer" }
     );
