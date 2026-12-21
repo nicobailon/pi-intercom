@@ -770,9 +770,9 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
   let reconnectPromiseGeneration: number | null = null;
   let startupConnectTimer: NodeJS.Timeout | null = null;
   let reconnectAttempt = 0;
-  // Retrying a held session id cannot succeed until its holder exits, so background reconnects stop
-  // until the next session start (/reload) or a successful manual connect.
-  let sessionHeldBlocked = false;
+  // A held session id keeps retrying on the reconnect backoff so it rejoins once its holder exits;
+  // this only keeps the warning to one per hold.
+  let sessionHeldNotified = false;
   let shuttingDown = false;
   let disposed = true;
   let runtimeStarted = false;
@@ -1672,7 +1672,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     }
   }
   function scheduleReconnect(): void {
-    if (disposed || shuttingDown || sessionHeldBlocked || reconnectTimer || reconnectPromise || !getLiveContext()) {
+    if (disposed || shuttingDown || reconnectTimer || reconnectPromise || !getLiveContext()) {
       return;
     }
     const scheduledGeneration = runtimeGeneration;
@@ -1688,9 +1688,9 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     }, getReconnectDelayMs());
   }
   function reportSessionHeld(ctx: ExtensionContext, generation: number, error: IntercomSessionHeldError): void {
-    if (sessionHeldBlocked || !getLiveContext(ctx, generation)) return;
-    sessionHeldBlocked = true;
-    const message = `Intercom is offline: session id ${currentIntercomSessionId} is held by process ${error.holder.pid} in ${error.holder.cwd}. Close that session and run /reload, or give this session its own PI_INTERCOM_STABLE_ID.`;
+    if (sessionHeldNotified || !getLiveContext(ctx, generation)) return;
+    sessionHeldNotified = true;
+    const message = `Intercom is offline: session id ${currentIntercomSessionId} is held by process ${error.holder.pid} in ${error.holder.cwd}. This session rejoins automatically once that session closes, or give it its own PI_INTERCOM_STABLE_ID.`;
     notifyIfLive(ctx, message, "warning", generation);
     pi.appendEntry("intercom_session_held", {
       sessionId: currentIntercomSessionId,
@@ -1731,7 +1731,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
         }
         client = nextClient;
         reconnectAttempt = 0;
-        sessionHeldBlocked = false;
+        sessionHeldNotified = false;
         return nextClient;
       } catch (error) {
         if (client === nextClient) {
@@ -2170,7 +2170,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     runtimeGeneration += 1;
     outboxRequestIds.clear();
     reconnectAttempt = 0;
-    sessionHeldBlocked = false;
+    sessionHeldNotified = false;
     clearReconnectTimer();
     clearStartupConnectTimer();
     clearNamePollTimer();

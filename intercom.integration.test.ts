@@ -808,7 +808,7 @@ test("broker keeps a session id with its live holder and releases it from a dead
   }
 });
 
-test("a session refused for a held id stops retrying, tells the user once, and retries after reload", { concurrency: false }, async () => {
+test("a session refused for a held id tells the user once and rejoins without /reload once the holder closes", { concurrency: false }, async () => {
   const { planner, cleanup } = await setupClients();
   const otherProcess = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
   const holder = new IntercomClient();
@@ -825,19 +825,25 @@ test("a session refused for a held id stops retrying, tells the user once, and r
     piIntercomExtension(harness.pi as never);
     await harness.emitLifecycle("session_start");
     await waitForCondition(() => notifications.length > 0, "held-id notification");
-    assert.match(notifications[0]!, new RegExp(`held by process ${otherProcess.pid} in /elsewhere\\. Close that session and run /reload`));
+    assert.match(notifications[0]!, new RegExp(`held by process ${otherProcess.pid} in /elsewhere\\. This session rejoins automatically once that session closes`));
     assert.deepEqual(harness.entries.filter((entry) => entry.type === "intercom_session_held").map((entry) => (entry.data as { holder?: unknown }).holder),
       [{ pid: otherProcess.pid, cwd: "/elsewhere", name: "holder" }]);
 
-    // With the holder gone, a retrying session would register within its 1 s backoff.
-    await holder.disconnect();
-    await waitForNoSessionId(planner, "held-session");
+    // The 1 s backoff retry is refused while the holder lives. A tool call while held cancels the
+    // pending retry and is refused too; the retry it queues succeeds once the holder is gone.
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    assert.equal((await planner.listSessions()).some((session) => session.id === "held-session"), false);
+    const intercomTool = harness.tools.find((tool) => tool.name === "intercom")!;
+    const result = await intercomTool.execute("list-while-held", { action: "list" }, new AbortController().signal, undefined, harness.ctx);
+    assert.match(result.content[0]!.text, /^Intercom not connected:/);
+    await holder.disconnect();
+    const deadline = Date.now() + 6000;
+    let rejoined = false;
+    while (!rejoined && Date.now() < deadline) {
+      rejoined = (await planner.listSessions()).some((session) => session.id === "held-session" && session.name === "held-worker");
+      if (!rejoined) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(rejoined, true);
     assert.equal(notifications.length, 1);
-
-    await harness.emitLifecycle("session_start");
-    await waitForSessionId(planner, "held-session");
   } finally {
     await harness.emitLifecycle("session_shutdown");
     await holder.disconnect().catch(() => undefined);
