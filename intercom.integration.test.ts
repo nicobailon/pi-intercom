@@ -829,8 +829,12 @@ test("a session refused for a held id tells the user once and rejoins without /r
     assert.deepEqual(harness.entries.filter((entry) => entry.type === "intercom_session_held").map((entry) => (entry.data as { holder?: unknown }).holder),
       [{ pid: otherProcess.pid, cwd: "/elsewhere", name: "holder" }]);
 
-    // The 1 s backoff retry is refused while the holder lives; the next one, 2 s later, succeeds.
+    // The 1 s backoff retry is refused while the holder lives. A tool call while held cancels the
+    // pending retry and is refused too; the retry it queues succeeds once the holder is gone.
     await new Promise((resolve) => setTimeout(resolve, 1500));
+    const intercomTool = harness.tools.find((tool) => tool.name === "intercom")!;
+    const result = await intercomTool.execute("list-while-held", { action: "list" }, new AbortController().signal, undefined, harness.ctx);
+    assert.match(result.content[0]!.text, /^Intercom not connected:/);
     await holder.disconnect();
     const deadline = Date.now() + 6000;
     let rejoined = false;
