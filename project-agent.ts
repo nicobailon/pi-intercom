@@ -1,8 +1,7 @@
 import { realpathSync, statSync } from "fs";
 import { resolve } from "path";
-import type { ProjectPlacement } from "./config.ts";
+import { openPane, type PlacementChoice } from "./hosts/index.ts";
 import { sameCwd } from "./cwd.ts";
-import { openPane } from "./hosts/index.ts";
 import type { SessionInfo } from "./types.ts";
 
 const DEFAULT_PROJECT_AGENT_TIMEOUT_MS = 20_000;
@@ -79,15 +78,14 @@ function projectCommand(): string {
 }
 
 /** Open a pane for a project in whichever host runs this session, and start Pi in it. */
-export async function openProjectPane(input: { cwd: string; focus?: boolean; placement: ProjectPlacement; signal?: AbortSignal }): Promise<ProjectPaneLaunch> {
+export async function openProjectPane(input: { cwd: string; focus?: boolean; choice: PlacementChoice; signal?: AbortSignal }): Promise<ProjectPaneLaunch> {
   const launch = {
     projectRoot: resolveProjectRoot(input.cwd),
     command: projectCommand(),
-    placement: input.placement,
     focus: input.focus !== false,
     signal: input.signal,
   };
-  const paneId = await openPane(process.env, launch);
+  const paneId = await openPane(process.env, launch, input.choice);
   return { paneId, projectRoot: launch.projectRoot, command: launch.command };
 }
 
@@ -131,7 +129,7 @@ export async function waitForProjectSession(client: ListSessionsClient, input: {
     await sleep(pollMs, input.signal);
   }
 
-  throw new Error(`Timed out waiting for a Pi intercom session to register in ${input.projectRoot}. The Herdr pane may still be starting, or pi-intercom may not be loaded there.`);
+  throw new Error(`Timed out waiting for a Pi intercom session to register in ${input.projectRoot}. The project pane may still be starting, or pi-intercom may not be loaded there.`);
 }
 
 function formatSessionRefs(sessions: SessionInfo[]): string {

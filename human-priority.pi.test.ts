@@ -22,6 +22,10 @@ process.env.USERPROFILE = sharedHomeDir;
 // The broker location derives from the agent dir; a host Pi session must never be touched.
 process.env.PI_CODING_AGENT_DIR = runtimeAgentDir;
 delete process.env.PI_INTERCOM_SCOPE_ID;
+// Not the runner's own pane: a session in a Rex block or Herdr pane makes every list call that host.
+delete process.env.REX_BLOCK;
+delete process.env.HERDR_PANE_ID;
+delete process.env.HC_TERMINAL_ID;
 delete process.env.PI_INTERCOM_SESSION_ID;
 delete process.env.PI_SUBAGENT_ORCHESTRATOR_TARGET;
 delete process.env.PI_SUBAGENT_ORCHESTRATOR_SESSION_ID;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { EventEmitter, once } from "node:events";
@@ -42,9 +42,10 @@ const previousHcTerminalId = process.env.HC_TERMINAL_ID;
 process.env.HOME = sharedHomeDir;
 process.env.USERPROFILE = sharedHomeDir;
 // Synthetic extension harnesses are not running in the parent test runner's
-// Herdr pane or Herdr app terminal. Individual Herdr integration cases register an explicit pane id.
+// Herdr pane, Herdr app terminal or Rex block. Individual Herdr and Rex integration cases register an explicit pane id.
 delete process.env.HERDR_PANE_ID;
 delete process.env.HC_TERMINAL_ID;
+delete process.env.REX_BLOCK;
 const { IntercomClient, IntercomSessionHeldError } = await import("./broker/client.ts");
 const { getTsxLoaderPath } = await import("./broker/spawn.ts");
 const tsxImportArgs = ["--import", pathToFileURL(getTsxLoaderPath()).href];
@@ -1556,7 +1557,7 @@ console.log(JSON.stringify({ result: { snapshot: {
     const byTab = await list({ tabId: "tab-b" });
     assert.match(byTab, /^\*\*Other sessions \(tab: tab-b\):\*\*\n• worker-b /);
     assert.doesNotMatch(byTab, /worker-a|planner|orchestrator/);
-    assert.equal(await list({ workspaceId: "ws-a", tabId: "tab-b" }), "**Other sessions (workspace: ws-a, tab: tab-b):**\nNo other sessions in this Herdr location.");
+    assert.equal(await list({ workspaceId: "ws-a", tabId: "tab-b" }), "**Other sessions (workspace: ws-a, tab: tab-b):**\nNo other sessions in this location.");
     assert.match(await list({}), /worker-a[\s\S]*worker-b|worker-b[\s\S]*worker-a/);
   } finally {
     await harness.emitLifecycle("session_shutdown");
@@ -1564,6 +1565,132 @@ console.log(JSON.stringify({ result: { snapshot: {
     await workerB.disconnect().catch(() => undefined);
     await setup.cleanup();
     rmSync(fixtureDir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A stand-in for the rex CLI, in the shapes Rex prints. It
+ * appends each call's arguments to calls.jsonl. `session inspect` answers from
+ * where.json ({ block: [session, sessionLabel, window, windowLabel] }), which a
+ * test rewrites to move a block. split creates "block:new".
+ */
+function rexFixture(where: Record<string, [string, string, string, string]>) {
+  const dir = mkdtempSync(path.join(tmpdir(), "pi-intercom-rex-"));
+  const bin = path.join(dir, "rex-fixture");
+  const wherePath = path.join(dir, "where.json");
+  const callsPath = path.join(dir, "calls.jsonl");
+  writeFileSync(wherePath, JSON.stringify(where));
+  writeFileSync(callsPath, "");
+  writeFileSync(bin, `#!/usr/bin/env node
+const fs = require("fs");
+const args = process.argv.slice(3);
+fs.appendFileSync(${JSON.stringify(callsPath)}, JSON.stringify(args) + "\\n");
+if (args[0] === "session" && args[1] === "inspect") {
+  const block = args[2];
+  const w = JSON.parse(fs.readFileSync(${JSON.stringify(wherePath)}, "utf-8"))[block];
+  if (!w) { console.error("Error: session target " + JSON.stringify(block) + " not found"); process.exit(3); }
+  console.log(JSON.stringify({ session_id: w[0], label: w[1], windows: [{ window_id: w[2], label: w[3], layers: [{ kind: "tiled", blocks: [{ block_id: block }] }] }] }));
+} else if (args[0] === "split") {
+  console.log(JSON.stringify({ anchor_id: args[4], block_ids: ["block:new"], revision: 2 }));
+}
+`);
+  chmodSync(bin, 0o755);
+  return {
+    dir,
+    bin,
+    move: (next: Record<string, [string, string, string, string]>) => writeFileSync(wherePath, JSON.stringify(next)),
+    calls: (): string[][] => readFileSync(callsPath, "utf-8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]),
+  };
+}
+
+test("broker resolves Rex blocks live, and list filters by Rex session and window", { concurrency: false, skip: process.platform === "win32" }, async () => {
+  const rex = rexFixture({ "block:a": ["session:a", "Alpha", "window:a", "Editor"], "block:b": ["session:b", "Beta", "window:b", "Tests"] });
+  const setup = await withEnv("REX_BIN", rex.bin, () => setupClients());
+  const workers = [new IntercomClient(), new IntercomClient(), new IntercomClient()];
+  const harness = createExtensionHarness("rex-caller", { sessionId: "rex-caller-session" });
+
+  try {
+    for (const [index, [name, rexBlockId]] of ([["rex-a", "block:a"], ["rex-b", "block:b"], ["rex-gone", "block:gone"]] as const).entries()) {
+      await workers[index]!.connect({ name, cwd: repoDir, model: "test-model", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now(), hostPane: { kind: "rex", id: rexBlockId } });
+    }
+    const a = await waitForSessionByName(setup.planner, "rex-a");
+    assert.deepEqual(a.hostLocation && { ...a.hostLocation, refreshedAt: 0 }, {
+      status: "current", kind: "rex", workspace: { id: "session:a", label: "Alpha" }, tab: { id: "window:a", label: "Editor" }, paneId: "block:a", refreshedAt: 0,
+    });
+    assert.equal("herdrLocation" in a, false);
+
+    // The block moves to another window and session: the next list shows where it is now.
+    rex.move({ "block:a": ["session:c", "Gamma", "window:c", "Moved"], "block:b": ["session:b", "Beta", "window:b", "Tests"] });
+    const moved = await waitForSessionByName(setup.planner, "rex-a");
+    assert.deepEqual(moved.hostLocation?.status === "current" && [moved.hostLocation.workspace.id, moved.hostLocation.tab.id], ["session:c", "window:c"]);
+    rex.move({ "block:a": ["session:a", "Alpha", "window:a", "Editor"], "block:b": ["session:b", "Beta", "window:b", "Tests"] });
+
+    const { default: piIntercomExtension } = await import("./index.ts");
+    piIntercomExtension(harness.pi as never);
+    await harness.emitLifecycle("session_start");
+    await waitForSessionByName(setup.planner, "rex-caller");
+    const intercomTool = harness.tools.find((tool) => tool.name === "intercom")!;
+    const list = async (params: Record<string, string>) => {
+      const result = await intercomTool.execute("rex-list", { action: "list", ...params }, new AbortController().signal, undefined, harness.ctx);
+      return result.content.map((part) => part.text).join("\n").split("\n\n")[1];
+    };
+    const bySession = await list({ workspaceId: "session:a" });
+    assert.match(bySession, /^\*\*Other sessions \(workspace: session:a\):\*\*\n• rex-a .* · Rex Alpha \[session:a\] \/ Editor \[window:a\] \/ pane block:a/);
+    assert.doesNotMatch(bySession, /rex-b|rex-gone|planner/);
+    const byWindow = await list({ tabId: "window:b" });
+    assert.match(byWindow, /^\*\*Other sessions \(tab: window:b\):\*\*\n• rex-b /);
+    assert.doesNotMatch(byWindow, /rex-a|rex-gone|planner/);
+    assert.match(await list({}), /rex-gone .* · Rex location unavailable: pane_missing \(pane block:gone\)/);
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    for (const worker of workers) await worker.disconnect().catch(() => undefined);
+    await setup.cleanup();
+    rmSync(rex.dir, { recursive: true, force: true });
+  }
+});
+
+test("in a Rex block, /handover to a project path splits beside the caller, starts Pi and delivers", { concurrency: false, skip: process.platform === "win32" }, async () => {
+  const rex = rexFixture({});
+  const project = realpathSync(mkdtempSync(path.join(tmpdir(), "rex-handover-")));
+  const setup = await withEnv("REX_BIN", rex.bin, () => setupClients());
+  const notes: string[] = [];
+  // The TUI can't run here: the generated summary and the review editor are stand-ins.
+  const harness = createExtensionHarness("rex-handover-sender", {
+    sessionId: "rex-handover-sender-session",
+    hasUI: true,
+    ui: {
+      custom: async () => ({ text: "## Next task\nSay hello." }),
+      editor: async (_title: string, text: string) => text,
+      notify: (message: string) => { notes.push(message); },
+    },
+  });
+  const worker = new IntercomClient();
+  const received: Message[] = [];
+  worker.on("message", (_from: SessionInfo, message: Message) => received.push(message));
+
+  try {
+    await withEnv("REX_BIN", rex.bin, () => withEnv("REX_BLOCK", "block:caller", async () => {
+      const { default: piIntercomExtension } = await import("./index.ts");
+      piIntercomExtension(harness.pi as never);
+      await harness.emitLifecycle("session_start");
+      await waitForSessionByName(setup.planner, "rex-handover-sender");
+
+      const handedOver = Promise.resolve(harness.commands.get("handover")!(`${project} Say hello.`, harness.ctx));
+      await waitForCondition(() => rex.calls().some((args) => args[0] === "send-key"), "Pi to be typed into the new pane");
+      await worker.connect({ name: "rex-handover-worker", cwd: project, model: "test-model", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now() });
+      await handedOver;
+
+      await waitForCondition(() => received.some((message) => message.content.text.includes("Say hello.")), "the handover to arrive");
+      assert.match(notes.join("\n"), /Opened project pane block:new for /);
+      assert.deepEqual(rex.calls().filter((args) => args[0] !== "session")[0],
+        ["split", "-s", "block:caller", "-b", "block:caller", "--split", "right", "-c", project, "--focus=true", "--json"]);
+    }));
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    await worker.disconnect().catch(() => undefined);
+    await setup.cleanup();
+    rmSync(rex.dir, { recursive: true, force: true });
+    rmSync(project, { recursive: true, force: true });
   }
 });
 

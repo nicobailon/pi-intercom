@@ -154,6 +154,19 @@ function placementClients(spaces: Array<{ id: string; folder: string; cwd: strin
   return { hc, app, run };
 }
 
+test("placement tab opens a new tab in the caller's space", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-intercom-placement-"));
+  const { hc, app, run } = placementClients([{ id: "sp-caller", folder: root, cwd: root }]);
+  try {
+    await openHerdrAppPane({ projectRoot: root, command: "pi", terminalId: "t3", placement: "tab", focus: false, hc, app });
+    assert.ok(run()!.includes("herdr.space=sp-caller"));
+    assert.ok(!run()!.some((arg) => arg.startsWith("herdr.tab=")));
+    assert.deepEqual(app.calls, [], "tab needs no space lookup");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("placement space keeps the pane beside the caller when its space is in this folder", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-intercom-placement-"));
   const { hc, app, run } = placementClients([{ id: "sp-caller", folder: "/made-elsewhere", cwd: root }]);

@@ -7,7 +7,7 @@ export const herdrHost: PaneHost = {
   name: "Herdr",
   kinds: {
     "herdr-tui": { label: "the Herdr TUI", placements: ["pane"] },
-    "herdr-app": { label: "the Herdr app", placements: ["pane", "space"] },
+    "herdr-app": { label: "the Herdr app", placements: ["pane", "tab", "space"] },
   },
   detect: (env, pi) => {
     const host = currentHerdrHost(env);

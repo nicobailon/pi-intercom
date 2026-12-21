@@ -35,7 +35,7 @@ import { join as joinPath, resolve as resolvePath } from "node:path";
 import { sameCwd } from "./cwd.ts";
 import { formatContextUsage } from "./format-context.ts";
 import { openProjectPane, resolveTargetInCwd, waitForProjectSession, type ProjectPaneLaunch } from "./project-agent.ts";
-import { currentHost } from "./hosts/index.ts";
+import { currentHost, hostNames } from "./hosts/index.ts";
 import { registrationHostFields } from "./broker/host-fields.ts";
 import { locationText } from "./ui/host-display.ts";
 import { relaySenderName } from "./cross-machine-envelope.ts";
@@ -1948,11 +1948,12 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       return sessionDeliveryTarget(existing.session, sessions);
     }
     if (!options.openProjectPaneIfMissing) {
-      throw new Error(`${existing.reason ?? `No intercom session is connected in ${targetCwd}.`} If the user wants a long-lived peer there in its own Herdr pane, pass openProjectPaneIfMissing: true; otherwise tell the user no session is running there.`);
+      throw new Error(`${existing.reason ?? `No intercom session is connected in ${targetCwd}.`} If the user wants a long-lived peer there in its own ${hostNames()} pane, pass openProjectPaneIfMissing: true; otherwise tell the user no session is running there.`);
     }
 
     const beforeSessionIds = new Set(sessions.map((session) => session.id));
-    const projectPane = await openProjectPane({ cwd: targetCwd, focus: options.focus, placement: config.herdr.projectPlacement, signal: options.signal });
+    const choice = { explicit: config.projectPlacement, inherited: { "herdr-app": config.herdr.projectPlacement } };
+    const projectPane = await openProjectPane({ cwd: targetCwd, focus: options.focus, choice, signal: options.signal });
     const session = await waitForProjectSession(activeClient, {
       projectRoot: projectPane.projectRoot,
       currentSessionId,
@@ -2127,7 +2128,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
           text: result.delivery === "queued"
             ? queuedText(display, inferredAsk ? "reply (inferred from pending ask)" : "message")
             : target.projectPane
-              ? `Opened Herdr project pane ${target.projectPane.paneId} for ${target.projectPane.projectRoot} and sent message to ${targetDisplay}`
+              ? `Opened project pane ${target.projectPane.paneId} for ${target.projectPane.projectRoot} and sent message to ${targetDisplay}`
               : `${inferredAsk ? `Reply sent to ${targetDisplay} (inferred from pending ask)` : `Message sent to ${display}${resolution}`}${result.demoted ? `. ${LATE_REPLY_NOTE}` : ""}`,
         }],
         details: {
@@ -2780,10 +2781,10 @@ Usage:
   intercom({ action: "list-cwd", cwd: "/path" })  → List sessions in a specific directory
   intercom({ action: "send", to: "name-or-id", message: "..." })  → Send message
   intercom({ action: "send", to: "name-or-id", message: "...", noWake: true }) → Information only: an idle receiver reads it on its next turn instead of starting one
-  intercom({ action: "send", cwd: "/path", openProjectPaneIfMissing: true, message: "..." }) → Open a visible Herdr project pane when needed, then send
+  intercom({ action: "send", cwd: "/path", openProjectPaneIfMissing: true, message: "..." }) → Open a visible ${hostNames()} project pane when needed, then send
   intercom({ action: "ask", to: "name-or-id", message: "..." })   → Ask and wait for reply
   intercom({ action: "handover", to: "name-or-id", message: "next task" }) → Summarize this session and hand it over; the receiver acts on it
-  intercom({ action: "handover", cwd: "/path", openProjectPaneIfMissing: true }) → Hand over to the session in that project, opening a Herdr pane when needed
+  intercom({ action: "handover", cwd: "/path", openProjectPaneIfMissing: true }) → Hand over to the session in that project, opening a ${hostNames()} pane when needed
   intercom({ action: "cancel", messageId: "..." })                 → Request cancellation of a sent message
   intercom({ action: "reply", message: "..." })                      → Reply to the active/single pending ask
   intercom({ action: "pending" })                                      → List unresolved inbound asks
@@ -2823,16 +2824,16 @@ Usage:
         description: "Working directory filter for 'list-cwd'. For send/ask/handover, scopes target lookup to that directory; omit 'to' to target the sole live peer there. Absolute, or relative to the current session's cwd; '.' means the current cwd.",
       })),
       openProjectPaneIfMissing: Type.Optional(Type.Boolean({
-        description: "For send/ask/handover with cwd, open a visible Herdr project pane and launch Pi there when no matching live session is connected.",
+        description: `For send/ask/handover with cwd, open a visible ${hostNames()} project pane and launch Pi there when no matching live session is connected.`,
       })),
       focus: Type.Optional(Type.Boolean({
-        description: "For openProjectPaneIfMissing, focus the new Herdr pane. Defaults to true.",
+        description: "For openProjectPaneIfMissing, focus the new pane. Defaults to true.",
       })),
       workspaceId: Type.Optional(Type.String({
-        description: "For 'list': only show peers in this Herdr workspace ID.",
+        description: "For 'list': only show peers in this workspace: a Herdr workspace or Rex session ID, the first bracketed ID in a `list` location.",
       })),
       tabId: Type.Optional(Type.String({
-        description: "For 'list': only show peers in this Herdr tab ID.",
+        description: "For 'list': only show peers in this tab: a Herdr tab or Rex window ID, the second bracketed ID in a `list` location.",
       })),
       noWake: Type.Optional(Type.Boolean({
         description: "For 'send' only: true delivers the message without starting a turn in an idle receiver; it reads the message on its next turn. Use for information that needs no action or reply. Ignored when the send is a reply to an ask.",
@@ -2878,7 +2879,7 @@ Usage:
             const currentSection = `**Current session:**\n${formatSessionListRow(currentSession, currentSession.cwd, true, prefixes.get(currentSession.id)!)}`;
             const otherHeading = location ? `**Other sessions (${location}):**` : "**Other sessions:**";
             const otherSection = otherSessions.length === 0
-              ? `${otherHeading}\n${location ? "No other sessions in this Herdr location." : "No other sessions connected."}`
+              ? `${otherHeading}\n${location ? "No other sessions in this location." : "No other sessions connected."}`
               : `${otherHeading}\n${otherSessions.map((session) => formatSessionListRow(session, currentSession.cwd, false, prefixes.get(session.id)!)).join("\n")}`;
 
             return {
