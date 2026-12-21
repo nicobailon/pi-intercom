@@ -111,9 +111,9 @@ function relayOutputError(machine: SavedMachine, remoteCommand: string, result: 
   if (result.code === 255) {
     return new Error(`ssh to "${machine.label}" failed: ${detail || "exit 255"}. Check that \`ssh ${machine.target}\` connects without a password or host-key prompt. If the connection dropped after the relay started, the message may still have arrived.`);
   }
-  // POSIX shells exit 127 when the command is not on PATH.
+  // POSIX shells exit 127 when the command, or the `node` its shebang names, is not on PATH.
   if (result.code === 127) {
-    return new Error(`\`${remoteCommand}\` was not found on "${machine.label}" over non-interactive SSH${detail ? ` (${detail})` : ""}. Set crossMachine.remoteCommand to an absolute path. No message was sent.`);
+    return new Error(`\`${remoteCommand}\` could not run on "${machine.label}" over non-interactive SSH${detail ? ` (${detail})` : ""}. Check that pi-intercom 0.15 or later is installed there, that crossMachine.remoteCommand is an absolute path, and that \`node\` is on SSH's PATH. No message was sent.`);
   }
   return relaySupportError(machine.label, detail ? `exit ${result.code}: ${detail}` : undefined);
 }

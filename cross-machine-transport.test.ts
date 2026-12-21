@@ -211,7 +211,7 @@ test("relay failures without JSON say what failed and whether the message may ha
     },
     {
       result: { code: 127, stdout: "", stderr: "bash: line 1: pi-intercom: command not found\n" },
-      expected: /^`pi-intercom` was not found on "workstation" over non-interactive SSH \(bash: line 1: pi-intercom: command not found\)\. Set crossMachine\.remoteCommand to an absolute path\. No message was sent\.$/,
+      expected: /^`pi-intercom` could not run on "workstation" over non-interactive SSH \(bash: line 1: pi-intercom: command not found\)\. Check that pi-intercom 0\.15 or later is installed there, that crossMachine\.remoteCommand is an absolute path, and that `node` is on SSH's PATH\. No message was sent\.$/,
     },
     {
       result: { code: 143, stdout: "", stderr: "", timedOut: true },
