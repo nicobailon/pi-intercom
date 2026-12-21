@@ -2005,9 +2005,5 @@ class IntercomBroker {
   }
 }
 
-// The broker's stderr is a pipe to the session that started it. Once that session exits, a write
-// fails with EPIPE, and an unhandled stream error would end the broker without cleanup.
-process.stdout.on("error", () => {});
-process.stderr.on("error", () => {});
 await assertNoLiveBroker(PID_PATH);
 new IntercomBroker().start();

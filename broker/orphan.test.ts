@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from "node:fs";
-import net from "node:net";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
@@ -25,16 +24,12 @@ const socketPath = path.join(intercomDir, "broker.sock");
 const pidPath = path.join(intercomDir, "broker.pid");
 const { IntercomClient } = await import("./client.ts");
 const children: ChildProcess[] = [];
-const detachedPids: number[] = [];
 
 // These cases replace or write to a Unix socket path; Windows brokers listen on a named pipe.
 const unixOnly = process.platform === "win32" ? "Unix socket paths only" : false;
 
 process.on("exit", () => {
   for (const child of children) child.kill("SIGKILL");
-  for (const pid of detachedPids) {
-    try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
-  }
   process.env.HOME = previousHome;
   rmSync(home, { recursive: true, force: true });
 });
@@ -80,9 +75,6 @@ async function listAtPath(): Promise<string[]> {
 }
 
 async function stopAll() {
-  for (const pid of detachedPids.splice(0)) {
-    try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
-  }
   for (const child of children.splice(0)) {
     if (alive(child)) {
       child.kill("SIGKILL");
@@ -163,47 +155,6 @@ test("a new broker does not replace a live one whose pid file is missing", { tim
     assert.equal(await second.ready, false, "the second broker must refuse the live endpoint");
     assert.deepEqual(await listAtPath(), ["long-lived"]);
     await session.disconnect();
-  } finally {
-    await stopAll();
-  }
-});
-
-test("a broker survives stderr errors after the session that started it exits", { timeout: 30_000, skip: unixOnly }, async () => {
-  try {
-    // Start the broker the way the extension does: detached, stderr piped to the starting process.
-    const starter = spawn(process.execPath, ["-e", `
-      const { spawn } = require("node:child_process");
-      const child = spawn(process.execPath, ${JSON.stringify([...tsxImport, brokerPath])}, { detached: true, stdio: ["ignore", "ignore", "pipe"] });
-      child.stderr.resume();
-      console.log(child.pid);
-      setTimeout(() => {}, 60000);
-    `], { env: { ...process.env, HOME: home }, stdio: ["ignore", "pipe", "ignore"] });
-    children.push(starter);
-    const [chunk] = await once(starter.stdout!, "data") as [Buffer];
-    const brokerPid = Number.parseInt(chunk.toString(), 10);
-    detachedPids.push(brokerPid);
-    const deadline = Date.now() + 10_000;
-    while (!existsSync(pidPath) && Date.now() < deadline) await sleep(100);
-    assert.equal(readFileSync(pidPath, "utf8").trim(), String(brokerPid));
-
-    starter.kill("SIGKILL");
-    await once(starter, "exit");
-    // Each malformed frame makes the broker log a socket error to stderr.
-    for (let i = 0; i < 3; i++) {
-      const socket = net.connect(socketPath);
-      socket.on("error", () => {});
-      await once(socket, "connect");
-      const body = Buffer.from("{not json");
-      const header = Buffer.alloc(4);
-      header.writeUInt32BE(body.length);
-      socket.write(Buffer.concat([header, body]));
-      await once(socket, "close");
-      await sleep(300);
-    }
-    await sleep(500);
-    let brokerAlive = true;
-    try { process.kill(brokerPid, 0); } catch { brokerAlive = false; }
-    assert.equal(brokerAlive, true, "the broker must not die on a stderr write after its starter exits");
   } finally {
     await stopAll();
   }

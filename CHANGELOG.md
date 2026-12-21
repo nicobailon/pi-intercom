@@ -6,6 +6,7 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ### Fixed
 - With more than one named Herdr session on a machine, `list` showed `pane_missing` for every peer outside the Herdr session that started the broker, and the `workspaceId` and `tabId` filters could not find those peers. Each peer's location is now read from its own Herdr session. Peers running an older pi-intercom still resolve as before. Thanks to [@avpnusr](https://github.com/avpnusr) for issue #230.
+- When a second broker took over the socket path (for example after the first was too busy to accept connections), sessions on the first broker stayed connected to it but were invisible to every new session and to `pi-intercom list`, until each was reloaded by hand. A broker whose socket path no longer leads to it now closes its sessions and exits within about 5 seconds, so they reconnect to the live broker. A stopping broker no longer deletes the socket, port or pid file of the broker that replaced it, and a broker starting without a readable pid file still checks for a live one before taking the socket path. Thanks to [@albertgwo](https://github.com/albertgwo) for #229.
 
 ## [0.19.0] - 2026-11-23
 
