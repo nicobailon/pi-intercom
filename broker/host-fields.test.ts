@@ -142,12 +142,14 @@ test("an older client's validator accepts a newer broker's roster with every kin
     ["app", registration({ hostPane: { kind: "herdr-app", id: "t3" }, herdrTerminalId: "t3" })],
     ["plain", registration()],
     ["rex", registration({ hostPane: { kind: "rex", id: "block:a" } })],
+    ["rex-down", registration({ hostPane: { kind: "rex", id: "block:b" } })],
     ["broken", registration({ herdrPaneId: "p2" })],
   ] as const;
   const roster = registered.map(([id, sent]) => session(id, publishedHostFields(sent)));
   const appCurrent: HostLocation = { ...herdrCurrent, kind: "herdr-app", paneId: "app-pane" };
   const broken: HostLocation = { status: "unavailable", kind: "herdr-tui", paneId: "p2", reason: "host_error", detail: "TypeError: boom" };
-  const listed = withLocations(roster, new Map([["tui", herdrCurrent], ["app", appCurrent], ["rex", rexCurrent], ["broken", broken]]));
+  const rexDown: HostLocation = { status: "unavailable", kind: "rex", paneId: "block:b", reason: "rex_unavailable", detail: "no Rex server" };
+  const listed = withLocations(roster, new Map([["tui", herdrCurrent], ["app", appCurrent], ["rex", rexCurrent], ["rex-down", rexDown], ["broken", broken]]));
 
   assert.deepEqual(listed.map((item) => [item.id, olderIsSessionInfo(item), isSessionInfo(item)]), registered.map(([id]) => [id, true, true]));
   // Newer clients see the host_error; older ones a reason their validator knows, with the same detail.

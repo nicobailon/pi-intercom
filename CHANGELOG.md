@@ -5,6 +5,7 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 ## [Unreleased]
 
 ### Added
+- pi-intercom now works in [Rex](https://www.superlogical.com/rex/), the terminal multiplexer, as well as in Herdr. From a Pi session in a Rex terminal, sending to a project folder with no session running (`openProjectPaneIfMissing`) or `/handover ./other-project` opens a new terminal beside yours in the same Rex session, starts Pi there and delivers the message. `list` shows which Rex session, window and terminal each peer runs in, follows a terminal you move to another window or session, and its `workspaceId` and `tabId` filters take a Rex session or window ID. The tool's wording now says "Herdr or Rex", which changes its description once for every user. Thanks to [@maxrodrigo](https://github.com/maxrodrigo) for #234.
 - `noWakeDelayMs` in `config.json`: a `noWake` message that an idle session took without a turn starts one after that many milliseconds, unless a turn has read it by then. Messages that arrive while it waits share one wake, and `inboundTrigger` still applies. Unset keeps today's behavior. Thanks to [@jaedync](https://github.com/jaedync) for issue #232 and #233.
 
 ### Changed

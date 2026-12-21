@@ -103,14 +103,14 @@ intercom({ action: "list-cwd" })
 intercom({ action: "send", to: "research", message: "Check if UserService.validate() handles null" })
 // → Message sent to research
 
-// Send to a visible peer session in another codebase, opening a Herdr project pane if needed
+// Send to a visible peer session in another codebase, opening a Herdr or Rex project pane if needed
 intercom({
   action: "send",
   cwd: "/Users/me/projects/billing",
   openProjectPaneIfMissing: true,
   message: "Let's discuss the billing retry design in this repo."
 })
-// → Opened Herdr project pane pane-... for /Users/me/projects/billing and sent message to subagent-chat-...
+// → Opened project pane pane-... for /Users/me/projects/billing and sent message to subagent-chat-...
 
 // Check connection status
 intercom({ action: "status" })
@@ -294,7 +294,7 @@ When you move work from one session to another, for example from a session in `p
 
 `/handover` on its own opens a picker. It lists the other sessions on this machine, most recently active first, with their directory, model, status, and context use; context at 80% or more is highlighted. Your own session and subagent child sessions are hidden. "+ New session in a project path…" asks for a directory and opens a Herdr project pane there. "Fetch sessions from other machines" lists the Pi sessions on your enabled saved Herdr machines; it only runs when you choose it, because each machine is reached over SSH and can take a few seconds. Each machine shows its sessions or the reason it could not be reached. Type the optional next task in the field at the bottom (Tab moves between the list and the field), and press Enter to generate the handover. Pressing **h** on a session in the Alt+M list opens the same picker with that session selected.
 
-The first argument is the target: a session name, ID, ID prefix, or `name@machine`. A target starting with `/`, `./`, `../`, or `~/` is a project path; if no session is running there, pi-intercom opens a Herdr project pane and starts Pi in it. The rest of the line is the next task and is optional. The command generates the handover, opens it in an editor for you to review and change, and sends it when you save.
+The first argument is the target: a session name, ID, ID prefix, or `name@machine`. A target starting with `/`, `./`, `../`, or `~/` is a project path; if no session is running there, pi-intercom opens a Herdr or Rex project pane and starts Pi in it. The rest of the line is the next task and is optional. The command generates the handover, opens it in an editor for you to review and change, and sends it when you save.
 
 Agents can do the same without the review step:
 
@@ -420,11 +420,13 @@ The supervisor can reply with plain JSON or a fenced `json` block. If the reply 
 | `supersedes` | string | Optional previous message ID that this send/ask explicitly replaces |
 | `retryOf` | string | Optional previous message ID that this send/ask explicitly retries |
 | `cwd` | string | Working directory filter for `list-cwd`. For send/ask, scopes target lookup to that directory; without `to`, selects the sole live peer there. |
-| `openProjectPaneIfMissing` | boolean | For `send`/`ask` with `cwd`, open a visible Herdr project pane and launch Pi when no matching live session exists |
-| `focus` | boolean | For `openProjectPaneIfMissing`, focus the new Herdr pane. Defaults to true |
-| `workspaceId`, `tabId` | string | For `list`, show only peers whose current Herdr workspace or tab has this exact ID (the bracketed IDs `list` shows). Sessions with no current Herdr location are left out. |
+| `openProjectPaneIfMissing` | boolean | For `send`/`ask` with `cwd`, open a visible Herdr or Rex project pane and launch Pi when no matching live session exists |
+| `focus` | boolean | For `openProjectPaneIfMissing`, focus the new pane. Defaults to true |
+| `workspaceId`, `tabId` | string | For `list`, show only peers whose current workspace or tab (a Herdr workspace or tab, a Rex session or window) has this exact ID (the bracketed IDs `list` shows). Sessions with no current location are left out. |
 
 **Herdr TUI and Herdr app.** Project panes work under both. Under the Herdr TUI (`HERDR_PANE_ID` set; needs `herdr` 0.7.5+ on `PATH` or `HERDR_BIN`), pi-intercom splits the current pane to the right and runs Pi in it. Under the Herdr desktop app (`HC_TERMINAL_ID` set by herdr-core; needs `hc` and `herdr-app` on `PATH`), it starts Pi with `hc run --bg --keep --no-parent`, labeled with the caller's `herdr.space` and `herdr.tab` so the window shows it beside the caller, then focuses it with `herdr-app do pane.focus` unless `focus` is false. Set `herdr.projectPlacement` to `"space"` to open other folders in their own space instead (see Configuration). When a TUI runs inside an app terminal, the TUI wins. `PI_INTERCOM_PI_BIN` (or `PI_BIN`) overrides the `pi` command in both.
+
+**Rex.** Project panes and locations also work in [Rex](https://www.superlogical.com/rex/) (`REX_BLOCK` set in every Rex terminal; needs `rex` on `PATH` or `REX_BIN`). pi-intercom splits the caller's block to the right in the caller's Rex session, then types Pi into the new shell, so a shell stays when Pi exits. `list` shows a Rex peer's session, window and block, and `workspaceId`/`tabId` take a Rex session or window ID. pi-intercom never starts a Rex server. When a Rex block runs inside a Herdr pane, or the reverse, Herdr wins.
 
 ### contact_supervisor
 
@@ -728,7 +730,8 @@ Use pi-messenger for multi-agent swarms working on a shared task. Use pi-interco
 ├── handover.ts           # Session handover summary and header
 ├── project-agent.ts      # cwd target resolution and waiting for a project session
 ├── hosts/
-│   └── herdr/            # Herdr client, project-pane launch and location lookup
+│   ├── herdr/            # Herdr client, project-pane launch and location lookup
+│   └── rex/              # Rex runner, project-pane launch and location lookup
 ├── broker/
 │   ├── broker.ts         # Broker process
 │   ├── client.ts         # IntercomClient class

@@ -91,3 +91,25 @@ test("compose overlay moves the cursor with arrow keys and scrolls long messages
   overlay.handleInput("\r");
   assert.deepEqual(sent, [`${"a".repeat(100)}XEND`]);
 });
+
+test("session list overlay shows a Rex session's location in Rex's short IDs", () => {
+  // Real-length IDs, as Rex 0.1.0-preview.25 prints them.
+  const block = "block:01a285b2-77b1-715e-b9b6-c628219609cf";
+  const rex: SessionInfo = {
+    ...session,
+    id: "session-rex-1",
+    hostPane: { kind: "rex", id: block },
+    hostLocation: {
+      status: "current",
+      kind: "rex",
+      workspace: { id: "session:01a28059-1157-7071-b97e-fb8a05158c70", label: "inbox" },
+      tab: { id: "window:01a285b2-77bb-7a54-8d70-cf63a231b0bc", label: "Window a231b0bc" },
+      paneId: block,
+      refreshedAt: 1,
+    },
+  };
+  const gone: SessionInfo = { ...rex, id: "session-rex-2", hostLocation: { status: "unavailable", kind: "rex", paneId: block, reason: "pane_missing" } };
+  const text = new SessionListOverlay(theme as any, keybindings as any, rex, [rex, gone], () => {}).render(88).join("\n");
+  assert.match(text, /inbox \[158c70\] \/ Window a231b0bc \[31b0bc\] \/ 9609cf/);
+  assert.match(text, /Rex unavailable \(pane_missing, pane 9609cf\)/);
+});

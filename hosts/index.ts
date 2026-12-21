@@ -1,6 +1,7 @@
 import type { HostLocation } from "../types.ts";
 import type { DetectedPane, HostLookup, PaneHost, ProjectLaunch } from "./host.ts";
 import { herdrHost, openOutsideAnyHost } from "./herdr/index.ts";
+import { rexHost } from "./rex/index.ts";
 
 /** Reason for a location an adapter failed to give because it threw: a bug in that adapter. */
 export const HOST_ERROR = "host_error";
@@ -32,6 +33,9 @@ export function createHostRegistry(hosts: readonly PaneHost[], outsideAnyHost: (
     /** A kind from a newer or unknown peer is shown as it is. */
     hostName: (kind: string): string => hostFor(kind)?.name ?? kind,
 
+    /** The hosts' names as one phrase for text people and agents read, such as "Herdr or Rex". */
+    hostNames: (): string => hosts.map((host) => host.name).join(" or "),
+
     shortHostId: (kind: string, id: string): string => hostFor(kind)?.shortId?.(id) ?? id,
 
     /**
@@ -59,4 +63,5 @@ export function createHostRegistry(hosts: readonly PaneHost[], outsideAnyHost: (
   };
 }
 
-export const { currentHost, openPane, hostName, shortHostId, locateSessions } = createHostRegistry([herdrHost], openOutsideAnyHost);
+// Herdr is tried before Rex: either's variables can leak into a terminal of the other, so this order, not nesting, decides.
+export const { currentHost, openPane, hostName, hostNames, shortHostId, locateSessions } = createHostRegistry([herdrHost, rexHost], openOutsideAnyHost);
