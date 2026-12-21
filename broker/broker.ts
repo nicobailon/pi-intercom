@@ -2005,5 +2005,8 @@ class IntercomBroker {
   }
 }
 
+// stderr is a pipe to the session that started the broker (see getBrokerSpawnOptions). After that
+// session exits, a logged error fails with EPIPE, and an unhandled stream error would kill the broker.
+process.stderr.on("error", () => {});
 await assertNoLiveBroker(PID_PATH);
 new IntercomBroker().start();
