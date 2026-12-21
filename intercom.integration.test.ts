@@ -1397,6 +1397,88 @@ console.log(JSON.stringify({ result: { snapshot: {
   }
 });
 
+test("broker resolves each Herdr pane against the snapshot of its own Herdr session", { concurrency: false }, async () => {
+  const fixtureDir = mkdtempSync(path.join(tmpdir(), "pi-intercom-herdr-sessions-"));
+  const fixtureBin = path.join(fixtureDir, "herdr-fixture");
+  const betaSocket = path.join(fixtureDir, "beta", "herdr.sock");
+  // Two Herdr sessions with the same workspace-qualified pane ids. The fixture
+  // answers for the session its HERDR_SOCKET_PATH names, as `herdr api snapshot` does.
+  writeFileSync(fixtureBin, `#!/usr/bin/env node
+const name = process.env.HERDR_SOCKET_PATH === ${JSON.stringify(betaSocket)} ? "beta" : "alpha";
+console.log(JSON.stringify({ result: { snapshot: {
+  panes: [
+    { pane_id: "w1:p1", tab_id: "w1:t1", workspace_id: "w1", agent_session: { kind: "path", source: "herdr:pi", value: "/sessions/" + name + ".jsonl" } },
+    { pane_id: "w1:p2", tab_id: "w1:t1", workspace_id: "w1" }
+  ],
+  tabs: [{ tab_id: "w1:t1", workspace_id: "w1", label: name + " tab" }],
+  workspaces: [{ workspace_id: "w1", label: name }]
+} } }));
+`);
+  chmodSync(fixtureBin, 0o755);
+  const previousHerdrBin = process.env.HERDR_BIN;
+  process.env.HERDR_BIN = fixtureBin;
+  let setup: Awaited<ReturnType<typeof setupClients>>;
+  try {
+    setup = await setupClients();
+  } finally {
+    if (previousHerdrBin === undefined) delete process.env.HERDR_BIN;
+    else process.env.HERDR_BIN = previousHerdrBin;
+  }
+  const olderClient = new IntercomClient();
+  const noSessionFile = new IntercomClient();
+  const harness = createExtensionHarness("beta-pi", { sessionId: "beta-pi-session" });
+  Object.assign(harness.ctx.sessionManager, { getSessionFile: () => "/sessions/beta.jsonl" });
+  const previousSocketPath = process.env.HERDR_SOCKET_PATH;
+
+  try {
+    // A client that registers no socket is resolved in the broker's own Herdr session, as before.
+    await olderClient.connect({
+      name: "alpha-older",
+      cwd: repoDir,
+      model: "test-model",
+      pid: process.pid,
+      startedAt: Date.now(),
+      lastActivity: Date.now(),
+      herdrPaneId: "w1:p1",
+      herdrSessionPath: "/sessions/alpha.jsonl",
+    });
+    // Without a session file the pane id is the only key, and w1:p2 exists in both Herdr sessions.
+    await noSessionFile.connect({
+      name: "beta-no-session-file",
+      cwd: repoDir,
+      model: "test-model",
+      pid: process.pid,
+      startedAt: Date.now(),
+      lastActivity: Date.now(),
+      herdrPaneId: "w1:p2",
+      herdrSocketPath: betaSocket,
+    });
+    process.env.HERDR_PANE_ID = "w1:p1";
+    process.env.HERDR_SOCKET_PATH = betaSocket;
+    const { default: piIntercomExtension } = await import("./index.ts");
+    piIntercomExtension(harness.pi as never);
+    await harness.emitLifecycle("session_start");
+    await waitForSessionByName(setup.planner, "beta-pi");
+
+    const workspaces = new Map((await setup.planner.listSessions()).map((session) => [
+      session.name,
+      session.herdrLocation?.status === "current" ? session.herdrLocation.workspace.label : session.herdrLocation?.status,
+    ]));
+    assert.equal(workspaces.get("alpha-older"), "alpha");
+    assert.equal(workspaces.get("beta-no-session-file"), "beta");
+    assert.equal(workspaces.get("beta-pi"), "beta");
+  } finally {
+    delete process.env.HERDR_PANE_ID;
+    if (previousSocketPath === undefined) delete process.env.HERDR_SOCKET_PATH;
+    else process.env.HERDR_SOCKET_PATH = previousSocketPath;
+    await harness.emitLifecycle("session_shutdown");
+    await olderClient.disconnect().catch(() => undefined);
+    await noSessionFile.disconnect().catch(() => undefined);
+    await setup.cleanup();
+    rmSync(fixtureDir, { recursive: true, force: true });
+  }
+});
+
 test("list workspaceId and tabId filters show only peers in that Herdr location", { concurrency: false }, async () => {
   const fixtureDir = mkdtempSync(path.join(tmpdir(), "pi-intercom-herdr-filter-"));
   const fixtureBin = path.join(fixtureDir, "herdr-fixture");

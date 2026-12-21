@@ -286,6 +286,9 @@ export function isSessionRegistration(value: unknown): value is SessionRegistrat
   if (value.herdrSessionPath !== undefined && typeof value.herdrSessionPath !== "string") {
     return false;
   }
+  if (value.herdrSocketPath !== undefined && typeof value.herdrSocketPath !== "string") {
+    return false;
+  }
   if (value.acknowledgesReceipts !== undefined && typeof value.acknowledgesReceipts !== "boolean") {
     return false;
   }
