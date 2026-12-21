@@ -114,7 +114,7 @@ export async function sendCrossMachine(
     ...(deps.discoveryTimeoutMs === undefined ? {} : { discoveryTimeoutMs: deps.discoveryTimeoutMs }),
   }).catch((error: unknown) => {
     const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`Remote discovery for "${target}" failed before relay: ${detail}. No message was sent.`, { cause: error });
+    throw new Error(`Remote discovery for "${target}" failed before relay: ${detail.replace(/\.$/, "")}. No message was sent.`, { cause: error });
   });
   const envelope: CrossMachineEnvelope = { version: 1, target: match.agent.sessionId ?? match.agent.name, text, origin, trust: "ssh-asserted" };
   const delivered = await run(

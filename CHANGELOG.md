@@ -5,7 +5,7 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 ## [Unreleased]
 
 ### Fixed
-- Cross-machine discovery commands (`herdr machine list`, `herdr agent list` and `ssh … list --json`) no longer get an unused stdin pipe, which could fail while closing after the command had succeeded. When discovery fails, a `name@machine` send now says that no message was sent, so it is not mistaken for a delivery with an unknown outcome.
+- Cross-machine discovery commands (`herdr machine list`, `herdr agent list` and `ssh … list --json`) no longer get an unused stdin pipe, which could fail while closing after the command had succeeded. When discovery fails, a `name@machine` send now says that no message was sent, so it is not mistaken for a delivery with an unknown outcome. Thanks to [@fank](https://github.com/fank) for #227.
 - With more than one named Herdr session on a machine, `list` showed `pane_missing` for every peer outside the Herdr session that started the broker, and the `workspaceId` and `tabId` filters could not find those peers. Each peer's location is now read from its own Herdr session. Peers running an older pi-intercom still resolve as before. Thanks to [@avpnusr](https://github.com/avpnusr) for issue #230.
 
 ## [0.19.0] - 2026-11-23
