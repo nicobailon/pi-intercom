@@ -4,6 +4,9 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+### Changed
+- In the Herdr desktop app, `list` calls that run at the same time now share one `herdr-app ls` instead of starting one each, so a burst of lists from many sessions stays fast. A later list still runs a fresh `ls`, so a moved pane shows up right away. Thanks to [@jgautheron](https://github.com/jgautheron) for #228.
+
 ### Fixed
 - With more than one named Herdr session on a machine, `list` showed `pane_missing` for every peer outside the Herdr session that started the broker, and the `workspaceId` and `tabId` filters could not find those peers. Each peer's location is now read from its own Herdr session. Peers running an older pi-intercom still resolve as before. Thanks to [@avpnusr](https://github.com/avpnusr) for issue #230.
 

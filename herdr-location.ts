@@ -22,10 +22,10 @@ function readCurrentSnapshot(client: HerdrClient, socketPath: string | undefined
   return snapshot;
 }
 
-let activeAppListing: Promise<Awaited<ReturnType<HerdrClient["run"]>>> | undefined;
+let activeAppListing: Promise<SnapshotResult> | undefined;
 
 /** One `herdr-app ls` per concurrent list burst; a settled listing is never reused. */
-function readCurrentAppListing(client: HerdrClient): Promise<Awaited<ReturnType<HerdrClient["run"]>>> {
+function readCurrentAppListing(client: HerdrClient): Promise<SnapshotResult> {
   if (activeAppListing) return activeAppListing;
   activeAppListing = client.run(["ls"], { timeoutMs: 3_000 });
   void activeAppListing.finally(() => { activeAppListing = undefined; });
