@@ -1,7 +1,7 @@
-// Ordering is measured from a real AgentSession's model inputs, not mocked delivery options.
+// Busy delivery measured from a real AgentSession's model inputs and transcript, not mocked delivery options.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
@@ -13,7 +13,6 @@ const repoDir = process.cwd();
 const sharedHomeDir = mkdtempSync(path.join(tmpdir(), "pi-intercom-priority-home-"));
 const runtimeAgentDir = process.platform === "win32" ? sharedHomeDir : mkdtempSync("/tmp/piic-");
 mkdirSync(path.join(runtimeAgentDir, "intercom"), { recursive: true });
-writeFileSync(path.join(runtimeAgentDir, "intercom", "config.json"), JSON.stringify({ busyDelivery: "human-first" }));
 const previousHome = process.env.HOME;
 const previousUserProfile = process.env.USERPROFILE;
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -45,6 +44,8 @@ const {
   SettingsManager,
 } = await import("@earendil-works/pi-coding-agent");
 const { default: piIntercomExtension } = await import("./index.ts");
+// Pi's VERSION export follows PI_PACKAGE_DIR, which can name a host Pi other than the AgentSession imported above.
+const installedPiVersion = (JSON.parse(readFileSync(path.join(repoDir, "node_modules", "@earendil-works", "pi-coding-agent", "package.json"), "utf-8")) as { version: string }).version;
 
 type AgentSessionInstance = Awaited<ReturnType<typeof createAgentSession>>["session"];
 
@@ -107,11 +108,19 @@ interface PiWorker {
   waitForModelCall: (count: number) => Promise<void>;
   settledCount: () => number;
   waitForSettled: (count: number) => Promise<void>;
+  failNextModelCall: (errorMessage?: string) => void;
   shutdown: () => Promise<void>;
 }
 
-async function createPiWorker(name: string): Promise<PiWorker> {
+interface WorkerOptions {
+  /** The receiver's intercom config.json; the default holds busy peers for the human. */
+  config?: Record<string, unknown>;
+  retry?: { enabled: boolean; maxRetries?: number; baseDelayMs?: number };
+}
+
+async function createPiWorker(name: string, options: WorkerOptions = {}): Promise<PiWorker> {
   const agentDir = mkdtempSync(path.join(sharedHomeDir, `agent-${name}-`));
+  writeFileSync(path.join(runtimeAgentDir, "intercom", "config.json"), JSON.stringify(options.config ?? { busyDelivery: "human-first" }));
   const faux = fauxProvider({ provider: `faux-${name}` });
   const modelRuntime = await ModelRuntime.create({ authPath: path.join(agentDir, "auth.json"), modelsPath: null, refreshOnCreate: false });
   modelRuntime.registerNativeProvider(faux.provider);
@@ -121,6 +130,7 @@ async function createPiWorker(name: string): Promise<PiWorker> {
   const releases: Array<() => void> = [];
   let modelCallCount = 0;
   let settledCount = 0;
+  let failure: string | undefined;
   faux.setResponses(Array.from({ length: 8 }, (_, index) => async (context) => {
     for (const message of context.messages) {
       if (message.role !== "user" && message.role !== "custom") continue;
@@ -131,6 +141,11 @@ async function createPiWorker(name: string): Promise<PiWorker> {
     }
     modelCallCount += 1;
     await new Promise<void>((resolve) => releases.push(resolve));
+    if (failure !== undefined) {
+      const errorMessage = failure;
+      failure = undefined;
+      return fauxAssistantMessage("", { stopReason: "error", errorMessage });
+    }
     return fauxAssistantMessage(`response ${index + 1}`);
   }));
 
@@ -143,7 +158,7 @@ async function createPiWorker(name: string): Promise<PiWorker> {
     noThemes: true,
     noContextFiles: true,
     extensionFactories: [
-      { name: "pi-intercom", factory: (pi) => piIntercomExtension(pi) },
+      { name: "pi-intercom", factory: (pi) => piIntercomExtension(pi, installedPiVersion) },
       {
         name: "priority-probe",
         factory: (pi) => {
@@ -163,7 +178,7 @@ async function createPiWorker(name: string): Promise<PiWorker> {
     resourceLoader: loader,
     noTools: "builtin",
     sessionManager: SessionManager.inMemory(repoDir),
-    settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } }),
+    settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: options.retry ?? { enabled: false } }),
   });
   await session.bindExtensions({
     mode: "tui",
@@ -186,6 +201,7 @@ async function createPiWorker(name: string): Promise<PiWorker> {
     waitForModelCall: (count) => waitFor(() => modelCallCount >= count && releases.length > 0, `model call ${count}`),
     settledCount: () => settledCount,
     waitForSettled: (count) => waitFor(() => settledCount >= count, `agent_settled #${count}`),
+    failNextModelCall: (errorMessage = "provider failed") => { failure = errorMessage; },
     shutdown: async () => {
       // Unblock any scripted model call so abort() can reach idle.
       while (releases.length > 0) releases.shift()!();
@@ -198,7 +214,7 @@ async function createPiWorker(name: string): Promise<PiWorker> {
 
 interface Fixture {
   planner: InstanceType<typeof IntercomClient>;
-  createWorker: (name: string) => Promise<PiWorker>;
+  createWorker: (name: string, options?: WorkerOptions) => Promise<PiWorker>;
   receipts: Map<string, string[]>;
   waitForReceipt: (messageId: string, status: string) => Promise<void>;
   waitForSession: (name: string) => Promise<SessionInfo>;
@@ -223,9 +239,9 @@ async function setupFixture(): Promise<Fixture> {
   });
   return {
     planner,
-    createWorker: async (name) => {
+    createWorker: async (name, options) => {
       try {
-        return await createPiWorker(name);
+        return await createPiWorker(name, options);
       } catch (error) {
         await planner.disconnect().catch(() => undefined);
         broker.kill("SIGTERM");
@@ -485,5 +501,120 @@ test("held peers expire on session shutdown instead of being injected later", { 
   } finally {
     worker.session.dispose();
     await fixture.cleanup();
+  }
+});
+
+// busyDelivery "steer" (the default): a busy receiver gets the message at Pi's next turn boundary.
+const steerConfig = {};
+
+function transcriptPeers(worker: PiWorker): string[] {
+  return worker.session.sessionManager.getBranch()
+    .filter((entry: { type?: string; customType?: string }) => entry.type === "custom_message" && entry.customType === "intercom_message")
+    .map((entry: { content?: unknown }) => String(entry.content));
+}
+
+test("a peer message that reaches a busy receiver survives Esc and the next turn reads it", { concurrency: false }, async () => {
+  const fixture = await setupFixture();
+  const worker = await fixture.createWorker("esc-worker", { config: steerConfig });
+  try {
+    const target = await fixture.waitForSession("esc-worker");
+    const humanRun = worker.session.prompt("human task 1");
+    await worker.waitForModelCall(1);
+    assert.equal((await fixture.planner.send(target.id, { messageId: "esc-peer", text: "peer before Esc" })).delivered, true);
+    await fixture.waitForReceipt("esc-peer", "injected");
+
+    // Esc in Pi's interactive mode: restoreQueuedMessagesToEditor clears the session's queues, then aborts.
+    worker.session.clearQueue();
+    const abort = worker.session.abort();
+    worker.releaseModel();
+    await abort;
+    await humanRun;
+    await worker.waitForSettled(1);
+    assert.ok(transcriptPeers(worker).some((text) => /peer before Esc/.test(text)), "the message is in the transcript after Esc");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(worker.modelCalls(), 1, "Esc gives control to the user: no turn starts");
+
+    const next = worker.session.prompt("human task 2");
+    await worker.waitForModelCall(2);
+    assert.ok(worker.modelInputs.some((input) => /peer before Esc/.test(input.text)), "the next turn reads it");
+    worker.releaseModel();
+    await next;
+  } finally {
+    await worker.shutdown().finally(() => fixture.cleanup());
+  }
+});
+
+test("a peer message that lands in a busy run's last turn gets one more turn in that run", { concurrency: false }, async () => {
+  const fixture = await setupFixture();
+  const worker = await fixture.createWorker("end-worker", { config: steerConfig });
+  try {
+    const target = await fixture.waitForSession("end-worker");
+    const humanRun = worker.session.prompt("human task 1");
+    await worker.waitForModelCall(1);
+    assert.equal((await fixture.planner.send(target.id, { messageId: "end-peer", text: "peer during the last turn" })).delivered, true);
+    await fixture.waitForReceipt("end-peer", "injected");
+    worker.releaseModel();
+    await worker.waitForModelCall(2);
+    assert.equal(worker.settledCount(), 0, "the same run takes one more turn for it");
+    assert.match(worker.modelInputs.at(-1)?.text ?? "", /peer during the last turn/);
+    worker.releaseModel();
+    await humanRun;
+    await worker.waitForSettled(1);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(worker.modelCalls(), 2, "one turn for it, not a loop");
+    assert.equal(transcriptPeers(worker).length, 1);
+  } finally {
+    await worker.shutdown().finally(() => fixture.cleanup());
+  }
+});
+
+test("a peer message that lands as a run ends in a provider error gets one continuation in that run", { concurrency: false }, async () => {
+  const fixture = await setupFixture();
+  const worker = await fixture.createWorker("error-worker", { config: steerConfig });
+  try {
+    const target = await fixture.waitForSession("error-worker");
+    const humanRun = worker.session.prompt("human task 1");
+    await worker.waitForModelCall(1);
+    assert.equal((await fixture.planner.send(target.id, { messageId: "error-peer", text: "peer before the error" })).delivered, true);
+    await fixture.waitForReceipt("error-peer", "injected");
+    worker.failNextModelCall();
+    worker.releaseModel();
+    await worker.waitForModelCall(2);
+    assert.equal(worker.settledCount(), 0, "the failed run continues for the message");
+    assert.match(worker.modelInputs.at(-1)?.text ?? "", /peer before the error/);
+
+    // The provider fails again: the message has been read, so the run settles instead of looping.
+    worker.failNextModelCall();
+    worker.releaseModel();
+    await humanRun;
+    await worker.waitForSettled(1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(worker.modelCalls(), 2);
+  } finally {
+    await worker.shutdown().finally(() => fixture.cleanup());
+  }
+});
+
+test("Esc while Pi waits to retry a provider error starts no turn for a message that landed", { concurrency: false }, async () => {
+  const fixture = await setupFixture();
+  const worker = await fixture.createWorker("retry-esc-worker", { config: steerConfig, retry: { enabled: true, maxRetries: 2, baseDelayMs: 4000 } });
+  try {
+    const target = await fixture.waitForSession("retry-esc-worker");
+    const humanRun = worker.session.prompt("human task 1");
+    await worker.waitForModelCall(1);
+    assert.equal((await fixture.planner.send(target.id, { messageId: "retry-esc-peer", text: "peer before the retry wait" })).delivered, true);
+    await fixture.waitForReceipt("retry-esc-peer", "injected");
+    worker.failNextModelCall("503 service unavailable");
+    worker.releaseModel();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    worker.session.clearQueue();
+    await worker.session.abort();
+    await humanRun;
+    await worker.waitForSettled(1);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    assert.equal(worker.modelCalls(), 1, "Esc gives control to the user: no turn starts");
+    assert.ok(transcriptPeers(worker).some((text) => /peer before the retry wait/.test(text)), "the message is in the transcript");
+  } finally {
+    await worker.shutdown().finally(() => fixture.cleanup());
   }
 });
