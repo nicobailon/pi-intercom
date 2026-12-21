@@ -1567,6 +1567,28 @@ console.log(JSON.stringify({ result: { snapshot: {
   }
 });
 
+test("broker publishes a registered hostPane with only its kind and ID, and the matching Herdr alias", { concurrency: false }, async () => {
+  const { planner, cleanup } = await setupClients();
+  const rex = new IntercomClient();
+  const app = new IntercomClient();
+  const registration = { cwd: repoDir, model: "test-model", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now() };
+
+  try {
+    await rex.connect({ ...registration, name: "rex-worker", hostPane: { kind: "rex", id: "block:a" } });
+    // hostPane decides the aliases: a stale herdrPaneId is not published, and the session file stays with the broker.
+    await app.connect({ ...registration, name: "app-worker", hostPane: { kind: "herdr-app", id: "t3" }, herdrPaneId: "stale", herdrSessionPath: "/private.jsonl" });
+    const rexSession = await waitForSessionByName(planner, "rex-worker");
+    const appSession = await waitForSessionByName(planner, "app-worker");
+    assert.deepEqual([rexSession.hostPane, rexSession.herdrPaneId, rexSession.herdrTerminalId], [{ kind: "rex", id: "block:a" }, undefined, undefined]);
+    assert.deepEqual([appSession.hostPane, appSession.herdrPaneId, appSession.herdrTerminalId], [{ kind: "herdr-app", id: "t3" }, undefined, "t3"]);
+    assert.equal("herdrSessionPath" in appSession, false);
+  } finally {
+    await rex.disconnect().catch(() => undefined);
+    await app.disconnect().catch(() => undefined);
+    await cleanup();
+  }
+});
+
 test("broker propagates a session's tmux pane id into the roster", { concurrency: false }, async () => {
   const { planner, cleanup } = await setupClients();
   const worker = new IntercomClient();

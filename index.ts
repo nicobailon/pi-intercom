@@ -36,6 +36,7 @@ import { sameCwd } from "./cwd.ts";
 import { formatContextUsage } from "./format-context.ts";
 import { resolveTargetInCwd, waitForProjectSession, type ProjectPaneLaunch } from "./project-agent.ts";
 import { currentHerdrHost, openProjectPane } from "./hosts/herdr/panes.ts";
+import { registrationHostFields } from "./broker/host-fields.ts";
 import { relaySenderName } from "./cross-machine-envelope.ts";
 import { runCommand, sendCrossMachine } from "./cross-machine-transport.ts";
 import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
@@ -1106,11 +1107,12 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     // herdr-core terminal address is stable across moves. Workspace and tab are
     // never registered.
     const herdrHost = currentHerdrHost();
-    const herdrPaneId = herdrHost?.kind === "tui" ? herdrHost.paneId : undefined;
-    const herdrTerminalId = herdrHost?.kind === "app" ? herdrHost.terminalId : undefined;
-    const herdrSessionPath = herdrPaneId ? liveContext.sessionManager.getSessionFile() : undefined;
+    const sessionFile = herdrHost?.kind === "tui" ? liveContext.sessionManager.getSessionFile() : undefined;
     // A broker started from another Herdr session must read this pane from its own Herdr server.
-    const herdrSocketPath = herdrPaneId ? process.env.HERDR_SOCKET_PATH?.trim() || undefined : undefined;
+    const apiSocket = herdrHost?.kind === "tui" ? process.env.HERDR_SOCKET_PATH?.trim() || undefined : undefined;
+    const detected = herdrHost && (herdrHost.kind === "tui"
+      ? { pane: { kind: "herdr-tui", id: herdrHost.paneId }, ...(sessionFile ? { sessionFile } : {}), ...(apiSocket ? { apiSocket } : {}) }
+      : { pane: { kind: "herdr-app", id: herdrHost.terminalId } });
     return {
       ...identity,
       cwd: liveContext.cwd,
@@ -1120,10 +1122,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       lastActivity: Date.now(),
       status: currentStatus(),
       ...(tmuxPane ? { tmuxPane } : {}),
-      ...(herdrPaneId ? { herdrPaneId } : {}),
-      ...(herdrTerminalId ? { herdrTerminalId } : {}),
-      ...(herdrSessionPath ? { herdrSessionPath } : {}),
-      ...(herdrSocketPath ? { herdrSocketPath } : {}),
+      ...registrationHostFields(detected),
       // handleIncomingMessage confirms every message it accepts; one that lands mid-reload goes unconfirmed.
       acknowledgesReceipts: true,
       ...(localExtensions.size > 0
@@ -2877,9 +2876,9 @@ Usage:
             const currentSession = sessions.find(s => s.id === mySessionId);
             const location = [workspaceId && `workspace: ${workspaceId}`, tabId && `tab: ${tabId}`].filter(Boolean).join(", ");
             const otherSessions = sessions.filter((s) => s.id !== mySessionId && (!location || (
-              s.herdrLocation?.status === "current"
-              && (!workspaceId || s.herdrLocation.workspace.id === workspaceId)
-              && (!tabId || s.herdrLocation.tab.id === tabId)
+              s.hostLocation?.status === "current"
+              && (!workspaceId || s.hostLocation.workspace.id === workspaceId)
+              && (!tabId || s.hostLocation.tab.id === tabId)
             )));
 
             if (!currentSession) {
