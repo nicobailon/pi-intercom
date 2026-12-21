@@ -21,7 +21,8 @@ export type HerdrResult<T> =
   | { ok: false; error: { code: HerdrErrorCode; message: string; details?: unknown } };
 
 export interface HerdrClient {
-  run<T = unknown>(args: string[], options?: { timeoutMs?: number; signal?: AbortSignal; textOk?: boolean }): Promise<HerdrResult<T>>;
+  /** `env` adds to this process's environment for the one command. */
+  run<T = unknown>(args: string[], options?: { timeoutMs?: number; signal?: AbortSignal; textOk?: boolean; env?: NodeJS.ProcessEnv }): Promise<HerdrResult<T>>;
 }
 
 type SpawnHerdr = (command: string, args: readonly string[], options: { shell: false; windowsHide: true; env: NodeJS.ProcessEnv }) => ChildProcess;
@@ -86,11 +87,11 @@ export function createHerdrClient(options: { bin?: string; spawn?: SpawnHerdr; m
   const missingMessage = options.missingMessage ?? TUI_MISSING;
   const spawnImpl = options.spawn ?? spawn;
   return {
-    run<T>(args: string[], runOptions: { timeoutMs?: number; signal?: AbortSignal; textOk?: boolean } = {}): Promise<HerdrResult<T>> {
+    run<T>(args: string[], runOptions: { timeoutMs?: number; signal?: AbortSignal; textOk?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<HerdrResult<T>> {
       return new Promise((resolveResult) => {
         let child: ChildProcess;
         try {
-          child = spawnImpl(bin, args, { shell: false, windowsHide: true, env: process.env });
+          child = spawnImpl(bin, args, { shell: false, windowsHide: true, env: runOptions.env ? { ...process.env, ...runOptions.env } : process.env });
         } catch (cause) {
           const code = (cause as NodeJS.ErrnoException | undefined)?.code;
           resolveResult(error("HERDR_UNAVAILABLE", code === "ENOENT"
