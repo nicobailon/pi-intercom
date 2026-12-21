@@ -4,6 +4,9 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+### Fixed
+- With more than one named Herdr session on a machine, `list` showed `pane_missing` for every peer outside the Herdr session that started the broker, and the `workspaceId` and `tabId` filters could not find those peers. Each peer's location is now read from its own Herdr session. Peers running an older pi-intercom still resolve as before. Thanks to [@avpnusr](https://github.com/avpnusr) for issue #230.
+
 ## [0.19.0] - 2026-11-23
 
 ### Highlights
