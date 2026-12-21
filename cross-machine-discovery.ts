@@ -19,8 +19,6 @@ export interface RemoteAgent {
 export interface DiscoveredRemoteAgent {
   machine: SavedMachine;
   agent: RemoteAgent;
-  /** Found in the machine's intercom roster over SSH rather than in Herdr. */
-  viaSsh?: boolean;
 }
 
 export interface DiscoveryDeps {
@@ -35,6 +33,7 @@ export interface DiscoveryDeps {
 }
 
 // A password or host-key prompt must fail instead of taking over Pi's terminal.
+// ssh reads prompts from the controlling terminal even when stdin is a pipe, so every ssh call needs these.
 export const DIRECT_SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"];
 // The agent supplies this host, so it must not start with "-" (ssh would read it as an option).
 const SSH_HOST = /^[A-Za-z0-9_.][A-Za-z0-9_.-]*$/;
@@ -181,7 +180,7 @@ export async function discoverRemoteAgent(
     if (!agent) {
       throw new Error(`No live Pi agent on ${where} exactly matches "${explicit.agentTarget}" in \`herdr agent list\` or \`${deps.remoteCommand} list\`.`);
     }
-    return { machine, agent, viaSsh: true };
+    return { machine, agent };
   }
   if (saved.length > 0) {
     throw new Error(`Saved Herdr machine "${explicit.machineLabel}" is disabled; enable it in Herdr to send there.`);
@@ -195,5 +194,5 @@ export async function discoverRemoteAgent(
   if (!agent) {
     throw new Error(`No live Pi agent on "${host}" exactly matches "${explicit.agentTarget}". Run \`${deps.remoteCommand} list\` there to see session names.`);
   }
-  return { machine: { label: host, target: host, enabled: true }, agent, viaSsh: true };
+  return { machine: { label: host, target: host, enabled: true }, agent };
 }

@@ -24,7 +24,7 @@ function discoveryResult(command: string, args: string[]) {
   return undefined;
 }
 
-test("discovers only the selected machine and sends hostile message text only on stdin", async () => {
+test("discovers only the selected machine and relays hostile message text only on stdin, over non-interactive SSH", async () => {
   const calls: Array<{ command: string; args: string[]; stdin?: string; timeoutMs?: number }> = [];
   const run: CommandRunner = async (command, args, stdin, timeoutMs) => {
     calls.push({ command, args, stdin, timeoutMs });
@@ -50,7 +50,8 @@ test("discovers only the selected machine and sends hostile message text only on
   assert.equal(calls.some((call) => call.args.includes("disabled")), false);
   const ssh = calls.at(-1)!;
   assert.equal(ssh.command, "ssh");
-  assert.deepEqual(ssh.args, ["workstation.example", "/opt/pi tools/pi-intercom --profile trusted relay --envelope-stdin --json"]);
+  // Found through Herdr, yet the relay is a direct ssh call: a prompt would take over Pi's terminal.
+  assert.deepEqual(ssh.args, ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "workstation.example", "/opt/pi tools/pi-intercom --profile trusted relay --envelope-stdin --json"]);
   assert.equal(ssh.args.some((arg) => arg.includes(hostileText)), false);
   assert.equal(JSON.parse(ssh.stdin!).text, hostileText);
   assert.equal(ssh.timeoutMs, DELIVERY_TIMEOUT_MS);
