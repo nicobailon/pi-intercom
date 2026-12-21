@@ -3,15 +3,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
-import {
-  currentHerdrHost,
-  openHerdrAppPane,
-  openHerdrTuiPane,
-  resolveTargetInCwd,
-  waitForProjectSession,
-  type HerdrClient,
-  type HerdrResult,
-} from "./project-agent.ts";
+import { resolveTargetInCwd, waitForProjectSession } from "./project-agent.ts";
+import { currentHerdrHost, openHerdrAppPane, openHerdrTuiPane } from "./hosts/herdr/panes.ts";
+import type { HerdrClient, HerdrResult } from "./hosts/herdr/client.ts";
 import type { SessionInfo } from "./types.ts";
 
 function session(id: string, name: string | undefined, cwd: string): SessionInfo {

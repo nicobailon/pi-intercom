@@ -1,6 +1,6 @@
-import type { HerdrClient } from "./project-agent.ts";
-import { createHerdrClient } from "./project-agent.ts";
-import type { HerdrLocation, SessionInfo } from "./types.ts";
+import type { HerdrClient } from "./client.ts";
+import { createHerdrClient } from "./client.ts";
+import type { HerdrLocation, SessionInfo } from "../../types.ts";
 
 type RecordValue = Record<string, unknown>;
 

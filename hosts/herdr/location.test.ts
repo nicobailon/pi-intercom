@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveHerdrLocations } from "./herdr-location.ts";
-import { createHerdrClient, type HerdrClient, type HerdrResult } from "./project-agent.ts";
-import type { SessionInfo } from "./types.ts";
+import { resolveHerdrLocations } from "./location.ts";
+import { createHerdrClient, type HerdrClient, type HerdrResult } from "./client.ts";
+import type { SessionInfo } from "../../types.ts";
 
 function session(id: string, herdrPaneId?: string): SessionInfo {
   return {

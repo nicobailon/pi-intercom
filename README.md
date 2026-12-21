@@ -725,7 +725,9 @@ Use pi-messenger for multi-agent swarms working on a shared task. Use pi-interco
 ├── types.ts              # SessionInfo, Message, protocol types
 ├── config.ts             # Config loading
 ├── handover.ts           # Session handover summary and header
-├── project-agent.ts      # Herdr project-pane launch and cwd target resolution
+├── project-agent.ts      # cwd target resolution and waiting for a project session
+├── hosts/
+│   └── herdr/            # Herdr client, project-pane launch and location lookup
 ├── broker/
 │   ├── broker.ts         # Broker process
 │   ├── client.ts         # IntercomClient class
