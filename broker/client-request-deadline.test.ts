@@ -7,27 +7,20 @@ import { tmpdir } from "node:os";
 import { IntercomClient } from "./client.ts";
 import { writeMessage } from "./framing.ts";
 
-const homeDir = mkdtempSync(path.join(tmpdir(), "pi-intercom-request-deadline-"));
-const runtimeAgentDir = process.platform === "win32" ? undefined : mkdtempSync("/tmp/piic-");
-const previousHome = process.env.HOME;
-const previousUserProfile = process.env.USERPROFILE;
+// A short path: Unix socket paths have a length limit.
+const agentDir = mkdtempSync(process.platform === "win32" ? path.join(tmpdir(), "piic-") : "/tmp/piic-");
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 const previousLivenessInterval = process.env.PI_INTERCOM_LIVENESS_INTERVAL_MS;
-process.env.HOME = homeDir;
-process.env.USERPROFILE = homeDir;
-process.env.PI_CODING_AGENT_DIR = runtimeAgentDir ?? homeDir;
+process.env.PI_CODING_AGENT_DIR = agentDir;
 // Keep the heartbeat list out of the way of the lists under test.
 process.env.PI_INTERCOM_LIVENESS_INTERVAL_MS = "60000";
 
 test.after(() => {
-  process.env.HOME = previousHome;
-  process.env.USERPROFILE = previousUserProfile;
   if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
   if (previousLivenessInterval === undefined) delete process.env.PI_INTERCOM_LIVENESS_INTERVAL_MS;
   else process.env.PI_INTERCOM_LIVENESS_INTERVAL_MS = previousLivenessInterval;
-  rmSync(homeDir, { recursive: true, force: true });
-  if (runtimeAgentDir) rmSync(runtimeAgentDir, { recursive: true, force: true });
+  rmSync(agentDir, { recursive: true, force: true });
 });
 
 const PEER = { id: "peer-session", name: "peer", cwd: "/repo", model: "m", pid: 2, startedAt: 1, lastActivity: 1 };
@@ -58,7 +51,7 @@ async function clientAgainstFakeBroker(onList: (serverSide: net.Socket, requestI
   });
   await new Promise<void>((resolve) => server.listen(socketPath, () => resolve()));
   const client = new IntercomClient();
-  await client.connect({ name: "sender", cwd: homeDir, model: "test", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now() });
+  await client.connect({ name: "sender", cwd: agentDir, model: "test", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now() });
   return {
     client,
     async close() {
@@ -89,6 +82,22 @@ test("a list the broker never answers still rejects at its deadline", async () =
     const startedAt = Date.now();
     await assert.rejects(broker.client.listSessions({ timeoutMs: 100 }), /List sessions timeout/);
     assert.ok(Date.now() - startedAt < 1000, "the deadline is not stretched beyond one event-loop turn");
+  } finally {
+    await broker.close();
+  }
+});
+
+test("a newer client reads an older broker's Herdr-only roster as hostPane and hostLocation", { skip: process.platform === "win32" }, async () => {
+  // What a v0.19.0 broker sends: the Herdr fields, no hostPane or hostLocation.
+  const herdrLocation = { status: "current", workspace: { id: "w1", label: "Research" }, tab: { id: "t1", label: "Review" }, paneId: "p-now", refreshedAt: 3 };
+  const broker = await clientAgainstFakeBroker((serverSide, requestId) => writeMessage(serverSide, {
+    type: "sessions", requestId, sessions: [{ ...PEER, herdrPaneId: "p1", herdrLocation }],
+  }));
+  try {
+    const [peer] = await broker.client.listSessions();
+    assert.deepEqual(peer?.hostPane, { kind: "herdr-tui", id: "p1" });
+    // The list filters read hostLocation, so they keep working against an older broker.
+    assert.deepEqual(peer?.hostLocation, { ...herdrLocation, kind: "herdr-tui" });
   } finally {
     await broker.close();
   }
