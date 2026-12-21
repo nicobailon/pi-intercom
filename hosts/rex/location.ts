@@ -1,28 +1,31 @@
 import type { HostLocation } from "../../types.ts";
 import type { HostLookup } from "../host.ts";
-import { record, records, runRex, type Reason, type RexResult, type RunRex } from "./client.ts";
+import { record, records, runRex, type Reason, type RexResult } from "./client.ts";
 
 function unavailable(blockId: string, reason: Reason, detail: string): HostLocation {
   return { status: "unavailable", kind: "rex", paneId: blockId, reason, detail };
 }
 
-/** Where a session view places a block, or undefined when none of its windows holds it. */
-function placeIn(view: Record<string, unknown>, blockId: string, refreshedAt: number): HostLocation | undefined {
-  const holds = (window: Record<string, unknown>) => (records(window.layers) ?? [])
-    .some((layer) => (records(layer.blocks) ?? []).some((block) => block.block_id === blockId));
-  const window = records(view.windows)!.find(holds);
-  if (!window) return undefined;
-  if (typeof window.window_id !== "string" || typeof window.label !== "string") {
-    return unavailable(blockId, "invalid_response", "rex session inspect omitted the window id or label.");
+type SessionView = { workspace: { id: string; label: string }; windows: Array<{ tab: { id: string; label: string }; blockIds: unknown[] }> };
+
+/** A `rex session inspect` answer, or undefined when it lacks any field read here. */
+function readView(data: unknown): SessionView | undefined {
+  const view = record(data);
+  const rawWindows = records(view?.windows);
+  if (typeof view?.session_id !== "string" || typeof view.label !== "string" || !rawWindows) return undefined;
+  const windows: SessionView["windows"] = [];
+  for (const window of rawWindows) {
+    const layers = records(window.layers);
+    if (typeof window.window_id !== "string" || typeof window.label !== "string" || !layers) return undefined;
+    const blockIds: unknown[] = [];
+    for (const layer of layers) {
+      const blocks = records(layer.blocks);
+      if (!blocks) return undefined;
+      blockIds.push(...blocks.map((block) => block.block_id));
+    }
+    windows.push({ tab: { id: window.window_id, label: window.label }, blockIds });
   }
-  return {
-    status: "current",
-    kind: "rex",
-    workspace: { id: view.session_id as string, label: view.label as string },
-    tab: { id: window.window_id, label: window.label },
-    paneId: blockId,
-    refreshedAt,
-  };
+  return { workspace: { id: view.session_id, label: view.label }, windows };
 }
 
 // Every client's heartbeat is a list: lists in flight together share one inspect per block. Nothing is kept after it ends.
@@ -45,18 +48,14 @@ function inspect(blockId: string): Promise<RexResult> {
  */
 export async function locateRex(
   sessions: readonly HostLookup[],
-  options: { run?: RunRex; now?: () => number } = {},
+  options: { now?: () => number } = {},
 ): Promise<Map<string, HostLocation>> {
   const refreshedAt = (options.now ?? Date.now)();
-  // An injected runner stays isolated, for tests; only the real one shares in-flight inspects.
-  const read = options.run
-    ? (blockId: string) => options.run!(["session", "inspect", blockId, "--json"], { timeoutMs: 3_000, json: true })
-    : inspect;
   const blockIds = [...new Set(sessions.map((session) => session.pane.id))];
   const located = new Map<string, HostLocation>();
   for (const blockId of blockIds) {
     if (located.has(blockId)) continue;
-    const inspected = await read(blockId);
+    const inspected = await inspect(blockId);
     if (inspected.ok === false) {
       if (inspected.reason === "pane_missing" || inspected.reason === "invalid_response") {
         located.set(blockId, unavailable(blockId, inspected.reason, inspected.message));
@@ -68,14 +67,14 @@ export async function locateRex(
       }
       break;
     }
-    const view = record(inspected.data);
-    if (typeof view?.session_id !== "string" || typeof view.label !== "string" || !records(view.windows)) {
-      located.set(blockId, unavailable(blockId, "invalid_response", "rex session inspect omitted the session id, label or windows."));
+    const view = readView(inspected.data);
+    if (!view) {
+      located.set(blockId, unavailable(blockId, "invalid_response", "rex session inspect omitted a session or window id or label, or a window's layers or blocks."));
       continue;
     }
     for (const other of blockIds) {
-      const place = located.has(other) ? undefined : placeIn(view, other, refreshedAt);
-      if (place) located.set(other, place);
+      const window = located.has(other) ? undefined : view.windows.find((item) => item.blockIds.includes(other));
+      if (window) located.set(other, { status: "current", kind: "rex", workspace: view.workspace, tab: window.tab, paneId: other, refreshedAt });
     }
     if (!located.has(blockId)) located.set(blockId, unavailable(blockId, "pane_missing", "The block is not placed in any window of its session."));
   }

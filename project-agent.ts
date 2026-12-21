@@ -78,14 +78,14 @@ function projectCommand(): string {
 }
 
 /** Open a pane for a project in whichever host runs this session, and start Pi in it. */
-export async function openProjectPane(input: { cwd: string; focus?: boolean; placement: PlacementChoice; signal?: AbortSignal }): Promise<ProjectPaneLaunch> {
+export async function openProjectPane(input: { cwd: string; focus?: boolean; choice: PlacementChoice; signal?: AbortSignal }): Promise<ProjectPaneLaunch> {
   const launch = {
     projectRoot: resolveProjectRoot(input.cwd),
     command: projectCommand(),
     focus: input.focus !== false,
     signal: input.signal,
   };
-  const paneId = await openPane(process.env, launch, input.placement);
+  const paneId = await openPane(process.env, launch, input.choice);
   return { paneId, projectRoot: launch.projectRoot, command: launch.command };
 }
 

@@ -64,6 +64,15 @@ test("hostName names a kind's host, and shows an unknown kind as it is", () => {
   assert.equal(registry.hostName("tmux"), "tmux");
 });
 
+test("an inherited placement applies to its own pane kind, and an explicit one wins over it", async () => {
+  const app = fakeHost("App", "herdr-app", { kinds: { "herdr-app": { label: "App", placements: ["pane", "tab", "space"] } }, open: async (_from, launch) => launch.placement });
+  const registry = createHostRegistry([app], outside);
+  const launch = { projectRoot: "/p", command: "pi", focus: false };
+  assert.equal(await registry.openPane({ App: "t1" }, launch, { inherited: { "herdr-app": "space" } }), "space");
+  assert.equal(await registry.openPane({ App: "t1" }, launch, { explicit: "pane", inherited: { "herdr-app": "space" } }), "pane");
+  assert.equal(await registry.openPane({ App: "t1" }, launch, { inherited: { rex: "space" } }), "pane");
+});
+
 test("an inherited herdr.projectPlacement opens beside the caller where it doesn't apply; an explicit projectPlacement a pane can't honor fails", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "pi-intercom-hosts-"));
   const fakeHerdr = path.join(dir, "herdr");

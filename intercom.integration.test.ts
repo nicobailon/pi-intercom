@@ -1569,7 +1569,7 @@ console.log(JSON.stringify({ result: { snapshot: {
 });
 
 /**
- * A stand-in for the rex CLI, in the shapes Rex 0.1.0-preview.25 prints. It
+ * A stand-in for the rex CLI, in the shapes Rex prints. It
  * appends each call's arguments to calls.jsonl. `session inspect` answers from
  * where.json ({ block: [session, sessionLabel, window, windowLabel] }), which a
  * test rewrites to move a block. split creates "block:new".

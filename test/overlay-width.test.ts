@@ -93,7 +93,7 @@ test("compose overlay moves the cursor with arrow keys and scrolls long messages
 });
 
 test("session list overlay shows a Rex session's location in Rex's short IDs", () => {
-  // Real-length IDs, as Rex 0.1.0-preview.25 prints them.
+  // Real-length IDs, as Rex prints them.
   const block = "block:01a285b2-77b1-715e-b9b6-c628219609cf";
   const rex: SessionInfo = {
     ...session,

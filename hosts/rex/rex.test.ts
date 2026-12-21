@@ -23,7 +23,7 @@ function lookup(sessionId: string, blockId: string): HostLookup {
   return { sessionId, pane: { kind: "rex", id: blockId } };
 }
 
-// Trimmed from `rex session inspect <block> --json`, Rex 0.1.0-preview.25.
+// Trimmed from `rex session inspect <block> --json`.
 const inspected = {
   session_id: "session:01a28059-1157-7071-b97e-fb8a05158c70",
   label: "inbox",
@@ -80,26 +80,32 @@ test("openRexPane opens a window in the caller's session, or a new session named
 test("openRexPane closes the new block when Pi can't be started in it", async () => {
   const rex = recordingRex((args) => {
     if (args[0] === "split") return { ok: true, data: { block_ids: [NEW_BLOCK] } };
-    if (args[0] === "send") return { ok: false, reason: "pane_missing", message: `Error: block target "${NEW_BLOCK}" not found` };
+    if (args[0] === "send") return { ok: false, reason: "pane_missing", message: `block target "${NEW_BLOCK}" not found` };
     return { ok: true, data: {} };
   });
-  await assert.rejects(openRexPane({ blockId: CALLER, projectRoot: "/repo", command: "pi", run: rex }), /^Error: Rex project pane error: Error: block target ".*" not found$/);
+  await assert.rejects(openRexPane({ blockId: CALLER, projectRoot: "/repo", command: "pi", run: rex }), /^Error: Rex project pane error: block target ".*" not found$/);
   assert.deepEqual(rex.calls.at(-1), ["block", "close", "-s", NEW_BLOCK, NEW_BLOCK]);
 });
 
 test("locateRex reads session and window live, with one inspect per Rex session", async () => {
-  const rex = recordingRex(() => ({ ok: true, data: inspected }));
-  const located = await locateRex([lookup("hosted", CALLER), lookup("neighbor", NEIGHBOR)], { run: rex, now: () => 7 });
-  assert.deepEqual(rex.calls, [["session", "inspect", CALLER, "--json"]]);
-  assert.deepEqual(located.get("hosted"), {
-    status: "current",
-    kind: "rex",
-    workspace: { id: inspected.session_id, label: "inbox" },
-    tab: { id: "window:01a285b2-77bb-7a54-8d70-cf63a231b0bc", label: "Window a231b0bc" },
-    paneId: CALLER,
-    refreshedAt: 7,
-  });
-  assert.equal(located.get("neighbor")?.status === "current" && located.get("neighbor")?.tab.label, "pi-now");
+  const dir = mkdtempSync(join(tmpdir(), "pi-intercom-rex-locate-"));
+  const log = join(dir, "calls");
+  try {
+    const located = await withRexBin(dir, `echo "$@" >> ${JSON.stringify(log)}\necho '${JSON.stringify(inspected)}'`,
+      () => locateRex([lookup("hosted", CALLER), lookup("neighbor", NEIGHBOR)], { now: () => 7 }));
+    assert.equal(readFileSync(log, "utf-8"), `--autostart=false session inspect ${CALLER} --json\n`);
+    assert.deepEqual(located.get("hosted"), {
+      status: "current",
+      kind: "rex",
+      workspace: { id: inspected.session_id, label: "inbox" },
+      tab: { id: "window:01a285b2-77bb-7a54-8d70-cf63a231b0bc", label: "Window a231b0bc" },
+      paneId: CALLER,
+      refreshedAt: 7,
+    });
+    assert.equal(located.get("neighbor")?.status === "current" && located.get("neighbor")?.tab.label, "pi-now");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("locateRex reports a closed block, a stopped server, a missing rex and an unreadable answer", async () => {
@@ -110,16 +116,27 @@ test("locateRex reports a closed block, a stopped server, a missing rex and an u
     return located?.status === "unavailable" ? located.reason : located?.status;
   };
   try {
-    // Messages and exit codes recorded from Rex 0.1.0-preview.25.
+    // Messages and exit codes as Rex prints them.
     assert.equal(await reason(`echo 'Error: session target "${CALLER}" not found' >&2; exit 3`), "pane_missing");
     assert.equal(await reason("echo 'Error: no Rex server is running at /tmp/rex.sock, and autostart is disabled' >&2; exit 4"), "rex_unavailable");
     assert.equal(await reason("echo not json"), "invalid_response");
     assert.equal(await reason(`echo '${JSON.stringify({ ...inspected, windows: inspected.windows.slice(0, 1) })}'`), "pane_missing");
+    assert.equal(await reason(`echo '${JSON.stringify({ ...inspected, windows: [{ window_id: "window:x", label: "x" }] })}'`), "invalid_response");
     process.env.REX_BIN = join(dir, "absent");
-    assert.equal((await runRex(["ls"], { timeoutMs: 5_000, json: false }) as { reason?: string }).reason, "rex_unavailable");
+    assert.deepEqual(await runRex(["ls"], { timeoutMs: 5_000, json: false }), { ok: false, reason: "rex_unavailable", message: `Rex's command '${join(dir, "absent")}' was not found. Install Rex, or point REX_BIN at it.` });
   } finally {
     if (previous === undefined) delete process.env.REX_BIN;
     else process.env.REX_BIN = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a block ID Rex can't even be asked about fails only that block", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-intercom-rex-nul-"));
+  try {
+    const located = await withRexBin(dir, `echo '${JSON.stringify(inspected)}'`, () => locateRex([lookup("bad", "block:\u0000x"), lookup("good", CALLER)]));
+    assert.deepEqual([located.get("bad")?.status === "unavailable" && located.get("bad")?.reason, located.get("good")?.status], ["pane_missing", "current"]);
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

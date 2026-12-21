@@ -9,21 +9,18 @@ export const HOST_ERROR = "host_error";
 
 /**
  * Where a project pane should open: `explicit` is the top-level projectPlacement, which a pane must honor or
- * fail; `inherited` maps a pane kind to an older host-specific setting, which applies only where it can.
+ * fail; `inherited` maps a pane kind to an older host-specific setting, which applies to panes of that kind only.
  */
 export interface PlacementChoice {
   explicit?: ProjectPlacement;
   inherited?: Readonly<Record<string, ProjectPlacement>>;
 }
 
-function placementFor(where: string, placements: readonly ProjectPlacement[], kind: string, choice: PlacementChoice): ProjectPlacement {
-  if (!choice.explicit) {
-    const inherited = choice.inherited?.[kind];
-    return inherited && placements.includes(inherited) ? inherited : "pane";
-  }
-  if (placements.includes(choice.explicit)) return choice.explicit;
+function placementFor(where: string, placements: readonly ProjectPlacement[], explicit?: ProjectPlacement, inherited?: ProjectPlacement): ProjectPlacement {
+  if (!explicit) return inherited ?? "pane";
+  if (placements.includes(explicit)) return explicit;
   const quoted = placements.map((placement) => `"${placement}"`).join(", ");
-  throw new Error(`${where}, a project pane can't open as "${choice.explicit}", only as ${quoted}. Set projectPlacement in the intercom config to one of those.`);
+  throw new Error(`${where}, a project pane can't open as "${explicit}", only as ${quoted}. Set projectPlacement in the intercom config to one of those.`);
 }
 
 /** The hosts pi-intercom knows, in detection order, and what the rest of pi-intercom asks of them. */
@@ -43,10 +40,10 @@ export function createHostRegistry(hosts: readonly PaneHost[], outsideAnyHost: (
       for (const host of hosts) {
         const detected = host.detect(env, {});
         if (!detected) continue;
-        const kind = host.kinds[detected.pane.kind]!;
-        return host.open(detected.pane, { ...launch, placement: placementFor(`From ${kind.label}`, kind.placements, detected.pane.kind, choice) });
+        const entry = host.kinds[detected.pane.kind]!;
+        return host.open(detected.pane, { ...launch, placement: placementFor(`From ${entry.label}`, entry.placements, choice.explicit, choice.inherited?.[detected.pane.kind]) });
       }
-      return outsideAnyHost({ ...launch, placement: placementFor("Outside any multiplexer", ["pane"], "", choice) });
+      return outsideAnyHost({ ...launch, placement: placementFor("Outside any multiplexer", ["pane"], choice.explicit) });
     },
 
     /** A kind from a newer or unknown peer is shown as it is. */
