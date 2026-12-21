@@ -1,5 +1,5 @@
 import net from "net";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync, unlinkSync } from "fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, unlinkSync } from "fs";
 import { join } from "path";
 import { createHash, randomUUID } from "crypto";
 import { writeMessage, createMessageReader, MAX_FRAME_BYTES } from "./framing.ts";
@@ -50,6 +50,10 @@ const RECEIPT_TIMEOUT_MS = readPositiveIntEnv(process.env.PI_INTERCOM_RECEIPT_TI
 const RECEIPT_PROOF_STATUSES = new Set<MessageReceiptStatus>(["receiver_received", "acknowledged", "queued", "injected"]);
 const LIVENESS_MISSED_INTERVALS = 3;
 const LIVENESS_SWEEP_MS = readPositiveIntEnv(process.env.PI_INTERCOM_LIVENESS_SWEEP_MS, 10_000);
+// How often the broker checks that its socket path still leads to it. Another broker that starts
+// while this one is slow to answer replaces the path; the sessions already connected here would then
+// stay attached to a broker nobody else can reach, with no disconnect to make them reconnect.
+const ENDPOINT_CHECK_MS = readPositiveIntEnv(process.env.PI_INTERCOM_ENDPOINT_CHECK_MS, 5_000);
 const TCP_KEEPALIVE_DELAY_MS = 30_000;
 
 function readPositiveIntEnv(raw: string | undefined, fallback: number, limit = Infinity): number {
@@ -259,6 +263,10 @@ class IntercomBroker {
   private server: net.Server;
   private lastLivenessSweepAt = Date.now();
   private shutdownTimer: NodeJS.Timeout | null = null;
+  // The inode of the socket file this broker bound, so it can tell when the path stops leading to it.
+  private endpointIno: number | null = null;
+  // Whether this broker wrote the TCP endpoint file, so it can tell when another broker rewrote it.
+  private wrotePortFile = false;
   private readonly askTimeoutMs = getAskTimeoutMs();
   private namespaceOwners = new Map<string, NamespaceOwner>();
   private nextOwnerOrder = 1;
@@ -283,6 +291,7 @@ class IntercomBroker {
     const onListening = () => {
       if (typeof LISTEN_TARGET === "string") {
         restrictIntercomRuntimeFile(LISTEN_TARGET);
+        if (process.platform !== "win32") this.endpointIno = statSync(LISTEN_TARGET).ino;
       } else {
         const address = this.server.address();
         if (!address || typeof address === "string") {
@@ -296,6 +305,7 @@ class IntercomBroker {
         };
         writeFileSync(PORT_PATH, `${JSON.stringify(endpoint)}\n`, { mode: INTERCOM_RUNTIME_FILE_MODE });
         restrictIntercomRuntimeFile(PORT_PATH);
+        this.wrotePortFile = true;
       }
       writeFileSync(PID_PATH, String(process.pid), { mode: INTERCOM_RUNTIME_FILE_MODE });
       restrictIntercomRuntimeFile(PID_PATH);
@@ -310,6 +320,51 @@ class IntercomBroker {
     process.on("SIGTERM", () => this.shutdown());
     process.on("SIGINT", () => this.shutdown());
     setInterval(() => this.evictSilentSessions(), LIVENESS_SWEEP_MS).unref();
+    setInterval(() => this.checkEndpointOwnership(), ENDPOINT_CHECK_MS).unref();
+  }
+
+  /**
+   * Whether the endpoint new clients reach still leads to this broker. "unknown" covers a broker
+   * that has not finished starting, a Windows named pipe (which cannot be replaced while bound),
+   * and errors that do not show a replacement.
+   */
+  private endpointState(): "owned" | "replaced" | "unknown" {
+    if (typeof LISTEN_TARGET === "string") {
+      if (process.platform === "win32" || this.endpointIno === null) return "unknown";
+      try {
+        return statSync(LISTEN_TARGET).ino === this.endpointIno ? "owned" : "replaced";
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        return code === "ENOENT" || code === "ENOTDIR" ? "replaced" : "unknown";
+      }
+    }
+    if (!this.wrotePortFile) return "unknown";
+    let raw: string;
+    try {
+      raw = readFileSync(PORT_PATH, "utf8");
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT" ? "replaced" : "unknown";
+    }
+    try {
+      return (JSON.parse(raw) as { stateId?: unknown }).stateId === BROKER_STATE_ID ? "owned" : "replaced";
+    } catch {
+      return "unknown";
+    }
+  }
+
+  /**
+   * A broker whose socket path was removed or replaced is unreachable for every new
+   * connection, while its connected sessions see nothing wrong. Close those sessions so
+   * they reconnect through the path, and leave the path and pid file to their new owner.
+   */
+  private checkEndpointOwnership(): void {
+    if (this.endpointState() !== "replaced") return;
+    console.log("Intercom broker socket path no longer leads to this broker; closing its sessions so they reconnect");
+    for (const session of this.sessions.values()) {
+      session.socket.destroy();
+    }
+    // No server.close(): closing a listening Unix socket unlinks its path, which now names the new broker.
+    process.exit(0);
   }
 
   // Local pipes/Unix sockets close when their owning process exits. Silence on an
@@ -1923,7 +1978,10 @@ class IntercomBroker {
     this.messageReceiptRoutes.clear();
     this.disconnectedSessions.clear();
     this.mailboxMessages.length = 0;
-    if (typeof LISTEN_TARGET === "string" && process.platform !== "win32") {
+    // Remove only the files this broker wrote: after a replacement they belong to the new broker,
+    // and removing them would cut every session off from it.
+    const unixSocket = typeof LISTEN_TARGET === "string" && process.platform !== "win32";
+    if (unixSocket && this.endpointState() === "owned") {
       try {
         unlinkSync(LISTEN_TARGET);
       } catch {
@@ -1931,16 +1989,18 @@ class IntercomBroker {
       }
     }
     try {
-      unlinkSync(PORT_PATH);
+      if (readFileSync(PORT_PATH, "utf8").includes(BROKER_STATE_ID)) unlinkSync(PORT_PATH);
     } catch {
       // The TCP endpoint file only exists when opt-in TCP transport is active.
     }
     try {
-      unlinkSync(PID_PATH);
+      if (readFileSync(PID_PATH, "utf8").trim() === String(process.pid)) unlinkSync(PID_PATH);
     } catch {
       // The PID file may already be gone if startup never completed.
     }
-    this.server.close();
+    // Closing a listening Unix socket unlinks its path, even one another broker now owns. Exiting
+    // closes the socket without that, and this broker already removed its own path above.
+    if (!unixSocket) this.server.close();
     process.exit(0);
   }
 }
