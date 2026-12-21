@@ -122,6 +122,7 @@ test("locateRex reports a closed block, a stopped server, a missing rex and an u
     assert.equal(await reason("echo not json"), "invalid_response");
     assert.equal(await reason(`echo '${JSON.stringify({ ...inspected, windows: inspected.windows.slice(0, 1) })}'`), "pane_missing");
     assert.equal(await reason(`echo '${JSON.stringify({ ...inspected, windows: [{ window_id: "window:x", label: "x" }] })}'`), "invalid_response");
+    assert.equal(await reason(`echo '${JSON.stringify({ ...inspected, windows: [{ window_id: "window:e", label: "e", layers: [{ kind: "tiled", blocks: null }] }, ...inspected.windows] })}'`), "current");
     process.env.REX_BIN = join(dir, "absent");
     assert.deepEqual(await runRex(["ls"], { timeoutMs: 5_000, json: false }), { ok: false, reason: "rex_unavailable", message: `Rex's command '${join(dir, "absent")}' was not found. Install Rex, or point REX_BIN at it.` });
   } finally {

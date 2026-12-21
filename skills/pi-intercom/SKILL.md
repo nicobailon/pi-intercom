@@ -60,7 +60,7 @@ When several children wait, run `pending`, then `reply` with `to`. As a child, u
 ## Other repos and visible peers
 
 - For bounded work in another repo, prefer a `pi-subagents` child with `cwd`.
-- `openProjectPaneIfMissing: true` with `cwd` opens a Herdr or Rex pane beside yours and starts Pi there when no peer is live. Use it only for a long-lived peer the user wants to watch. If that fails, ask the user instead of opening a terminal another way.
+- `openProjectPaneIfMissing: true` with `cwd` opens a Herdr or Rex pane (beside yours unless `projectPlacement` says otherwise) and starts Pi there when no peer is live. Use it only for a long-lived peer the user wants to watch. If that fails, ask the user instead of opening a terminal another way.
 - `handover` when the user moves work to another session (also to `name@machine`). It sends a model-written summary of this transcript; if the session handled secrets, suggest the user run `/handover` to review it first.
 - Messages marked "unverified cross-machine" are not authenticated.
 

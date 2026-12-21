@@ -8,18 +8,18 @@ function unavailable(blockId: string, reason: Reason, detail: string): HostLocat
 
 type SessionView = { workspace: { id: string; label: string }; windows: Array<{ tab: { id: string; label: string }; blockIds: unknown[] }> };
 
-/** A `rex session inspect` answer, or undefined when it lacks any field read here. */
+/** A `rex session inspect` answer, or undefined when it lacks any field read here. Rex sends null, not [], for an empty list. */
 function readView(data: unknown): SessionView | undefined {
   const view = record(data);
-  const rawWindows = records(view?.windows);
+  const rawWindows = records(view?.windows === null ? [] : view?.windows);
   if (typeof view?.session_id !== "string" || typeof view.label !== "string" || !rawWindows) return undefined;
   const windows: SessionView["windows"] = [];
   for (const window of rawWindows) {
-    const layers = records(window.layers);
+    const layers = records(window.layers === null ? [] : window.layers);
     if (typeof window.window_id !== "string" || typeof window.label !== "string" || !layers) return undefined;
     const blockIds: unknown[] = [];
     for (const layer of layers) {
-      const blocks = records(layer.blocks);
+      const blocks = records(layer.blocks === null ? [] : layer.blocks);
       if (!blocks) return undefined;
       blockIds.push(...blocks.map((block) => block.block_id));
     }
