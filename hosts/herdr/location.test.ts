@@ -1,8 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveHerdrLocations } from "./location.ts";
+import { locateHerdr } from "./location.ts";
 import { createHerdrClient, type HerdrClient, type HerdrResult } from "./client.ts";
+import { publishedHostFields, withLocations } from "../../broker/host-fields.ts";
 import type { SessionInfo } from "../../types.ts";
+
+/** A roster as the broker lists it: each Herdr pane located, then herdrLocation added for older clients. */
+async function resolveHerdrLocations(sessions: SessionInfo[], options: Parameters<typeof locateHerdr>[1] & { sessionPaths?: ReadonlyMap<string, string> } = {}): Promise<SessionInfo[]> {
+  const published = sessions.map((item) => ({ ...item, ...publishedHostFields(item) }));
+  const lookups = published.flatMap((item) => {
+    const sessionFile = options.sessionPaths?.get(item.id);
+    return item.hostPane ? [{ sessionId: item.id, pane: item.hostPane, ...(sessionFile ? { sessionFile } : {}) }] : [];
+  });
+  return withLocations(published, await locateHerdr(lookups, options));
+}
 
 function session(id: string, herdrPaneId?: string): SessionInfo {
   return {
@@ -46,7 +57,6 @@ test("does not invoke Herdr or change roster shape when every session is non-Her
   const inputs = [session("shell-a"), session("shell-b")];
   const resolved = await resolveHerdrLocations(inputs, { client: herdr });
 
-  assert.strictEqual(resolved, inputs);
   assert.deepEqual(resolved, inputs);
   assert.deepEqual(herdr.calls, []);
   assert.equal(resolved.some((item) => "herdrLocation" in item), false);

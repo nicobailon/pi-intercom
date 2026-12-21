@@ -1,8 +1,6 @@
-import { realpathSync, statSync } from "fs";
-import { basename, resolve } from "path";
+import { basename } from "path";
 import type { ProjectPlacement } from "../../config.ts";
 import { sameCwd } from "../../cwd.ts";
-import type { ProjectPaneLaunch } from "../../project-agent.ts";
 import { APP_MISSING, createHerdrClient, error, HC_MISSING, type HerdrClient, type HerdrErrorCode, type HerdrResult } from "./client.ts";
 
 /** Which Herdr hosts this process. The TUI wins when nested inside an app terminal. */
@@ -49,34 +47,15 @@ function extractPaneId(value: unknown): string | undefined {
   return undefined;
 }
 
-function resolveProjectRoot(cwd: string): string {
-  const resolved = resolve(cwd);
-  const stat = statSync(resolved);
-  if (!stat.isDirectory()) {
-    throw new Error(`Project target '${resolved}' is not a directory.`);
-  }
-  return realpathSync(resolved);
-}
-
-function projectCommand(): string {
-  return process.env.PI_INTERCOM_PI_BIN?.trim() || process.env.PI_BIN?.trim() || "pi";
-}
-
-/** Open a Pi pane for a project in whichever Herdr hosts this session. `placement` applies to the Herdr app only. */
-export function openProjectPane(input: { cwd: string; focus?: boolean; placement?: ProjectPlacement; signal?: AbortSignal }): Promise<ProjectPaneLaunch> {
-  const host = currentHerdrHost();
-  return host?.kind === "app"
-    ? openHerdrAppPane({ ...input, terminalId: host.terminalId })
-    : openHerdrTuiPane(input);
-}
-
+/** Herdr TUI: split the current pane to the right and run the command in it. Returns the new pane's ID. */
 export async function openHerdrTuiPane(input: {
-  cwd: string;
+  projectRoot: string;
+  command: string;
   focus?: boolean;
   client?: HerdrClient;
   signal?: AbortSignal;
-}): Promise<ProjectPaneLaunch> {
-  const projectRoot = resolveProjectRoot(input.cwd);
+}): Promise<string> {
+  const { projectRoot, command } = input;
   const client = input.client ?? createHerdrClient();
   const detected = await detectHerdr(client, input.signal);
   if (detected.ok === false) throw new Error(formatHerdrError(detected.error));
@@ -88,14 +67,13 @@ export async function openHerdrTuiPane(input: {
   const paneId = extractPaneId(split.data);
   if (!paneId) throw new Error("Herdr project pane error (PANE_GONE): pane split returned no pane id.");
 
-  const command = projectCommand();
   const started = await client.run(["pane", "run", paneId, command], { timeoutMs: 15_000, signal: input.signal });
   if (started.ok === false) {
     await client.run(["pane", "close", paneId], { timeoutMs: 5_000 });
     throw new Error(formatHerdrError(started.error));
   }
 
-  return { paneId, projectRoot, command };
+  return paneId;
 }
 
 /**
@@ -104,15 +82,16 @@ export async function openHerdrTuiPane(input: {
  * `pane split --current --direction right`).
  */
 export async function openHerdrAppPane(input: {
-  cwd: string;
+  projectRoot: string;
+  command: string;
   focus?: boolean;
   placement?: ProjectPlacement;
   terminalId: string;
   hc?: HerdrClient;
   app?: HerdrClient;
   signal?: AbortSignal;
-}): Promise<ProjectPaneLaunch> {
-  const projectRoot = resolveProjectRoot(input.cwd);
+}): Promise<string> {
+  const { projectRoot, command } = input;
   const hc = input.hc ?? createHerdrClient({ bin: "hc", missingMessage: HC_MISSING });
   const caller = await hc.run<{ labels?: Record<string, unknown> }>(["get", input.terminalId, "--json"], { timeoutMs: 5_000, signal: input.signal });
   if (caller.ok === false) throw new Error(formatHerdrError(caller.error));
@@ -123,7 +102,6 @@ export async function openHerdrAppPane(input: {
   }
 
   const app = input.app ?? createHerdrClient({ bin: "herdr-app", missingMessage: APP_MISSING });
-  const command = projectCommand();
   // herdr-core's daemon resolves the command on its own PATH, which may lack pi (mise, nvm): run it with the caller's PATH.
   const argv = process.env.PATH ? ["/usr/bin/env", `PATH=${process.env.PATH}`, command] : [command];
   let labels = ["--label", `herdr.space=${space}`, "--label", `herdr.tab=${tab}`];
@@ -136,7 +114,7 @@ export async function openHerdrAppPane(input: {
       const created = await app.run<{ terminal?: unknown }>(["do", "space.new", JSON.stringify(args)], { timeoutMs: 15_000, signal: input.signal });
       if (created.ok === false) throw new Error(formatHerdrError(created.error));
       if (typeof created.data.terminal !== "string") throw new Error("Herdr project pane error (PANE_GONE): space.new returned no terminal.");
-      return { paneId: created.data.terminal, projectRoot, command };
+      return created.data.terminal;
     }
     // Without a tab label, the window opens the terminal in a new tab of that space.
     if (target) labels = ["--label", `herdr.space=${target}`];
@@ -160,7 +138,7 @@ export async function openHerdrAppPane(input: {
     }
   }
 
-  return { paneId: terminal, projectRoot, command };
+  return terminal;
 }
 
 type ListedSpace = { id?: unknown; machine?: unknown; tabs?: Array<{ terminals?: Array<{ terminal?: unknown }> }> };

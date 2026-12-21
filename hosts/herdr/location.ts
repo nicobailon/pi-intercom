@@ -1,6 +1,7 @@
 import type { HerdrClient } from "./client.ts";
 import { createHerdrClient } from "./client.ts";
-import type { HerdrLocation, SessionInfo } from "../../types.ts";
+import type { HerdrLocation, HostLocation } from "../../types.ts";
+import type { HostLookup } from "../host.ts";
 
 type RecordValue = Record<string, unknown>;
 
@@ -56,33 +57,28 @@ type LocationOptions = {
   client?: HerdrClient;
   appClient?: HerdrClient;
   now?: () => number;
-  sessionPaths?: ReadonlyMap<string, string>;
-  /** Herdr API socket of each session's own Herdr session; sessions without one use this process's. */
-  socketPaths?: ReadonlyMap<string, string>;
 };
 
 /**
- * Resolve every Herdr-hosted session against live Herdr state: one TUI
+ * Locate Herdr-hosted sessions against live Herdr state: one TUI
  * snapshot per Herdr session for TUI panes, one `herdr-app ls` for Herdr app terminals.
  * Workspace and tab are always read live and never cached.
  */
-export async function resolveHerdrLocations(sessions: SessionInfo[], options: LocationOptions = {}): Promise<SessionInfo[]> {
-  const appHosted = sessions.filter((session) => session.herdrTerminalId && !session.herdrPaneId);
-  if (appHosted.length === 0) return resolveTuiLocations(sessions, options);
-  const [tuiResolved, appLocations] = await Promise.all([
-    resolveTuiLocations(sessions, options),
-    resolveAppLocations(appHosted, options),
+export async function locateHerdr(sessions: readonly HostLookup[], options: LocationOptions = {}): Promise<Map<string, HostLocation>> {
+  const tui = sessions.filter((session) => session.pane.kind === "herdr-tui");
+  const app = sessions.filter((session) => session.pane.kind === "herdr-app");
+  const [tuiLocations, appLocations] = await Promise.all([
+    tui.length > 0 ? resolveTuiLocations(tui, options) : new Map<string, HerdrLocation>(),
+    app.length > 0 ? resolveAppLocations(app, options) : new Map<string, HerdrLocation>(),
   ]);
-  return tuiResolved.map((session) => {
-    const herdrLocation = appLocations.get(session.id) ?? session.herdrLocation ?? { status: "not_hosted" };
-    return { ...session, herdrLocation };
-  });
+  const kinds = new Map(sessions.map((session) => [session.sessionId, session.pane.kind]));
+  return new Map([...tuiLocations, ...appLocations].map(([sessionId, location]) => [sessionId, { ...location, kind: kinds.get(sessionId)! } as HostLocation]));
 }
 
-async function resolveAppLocations(sessions: SessionInfo[], options: LocationOptions): Promise<Map<string, HerdrLocation>> {
+async function resolveAppLocations(sessions: readonly HostLookup[], options: LocationOptions): Promise<Map<string, HerdrLocation>> {
   const client = options.appClient ?? createHerdrClient({ bin: "herdr-app", missingMessage: "'herdr-app' is not on PATH." });
   const result = await readCurrentAppListing(client);
-  const locate = (fn: (terminalId: string) => HerdrLocation) => new Map(sessions.map((session) => [session.id, fn(session.herdrTerminalId!)]));
+  const locate = (fn: (terminalId: string) => HerdrLocation) => new Map(sessions.map((session) => [session.sessionId, fn(session.pane.id)]));
   if (result.ok === false) {
     const reason = result.error.code === "HERDR_UNAVAILABLE" ? "herdr_unavailable" : "command_failed";
     return locate((terminalId) => unavailable(terminalId, reason, result.error.message));
@@ -115,39 +111,29 @@ async function resolveAppLocations(sessions: SessionInfo[], options: LocationOpt
     ?? unavailable(terminalId, "pane_missing", "The hosted Pi terminal is not shown in the Herdr window."));
 }
 
-async function resolveTuiLocations(sessions: SessionInfo[], options: LocationOptions): Promise<SessionInfo[]> {
-  const hosted = sessions.filter((session) => session.herdrPaneId);
-  if (hosted.length === 0) {
-    // Preserve the upstream roster byte-for-byte in installations where Herdr
-    // is not in use: no subprocess and no additive rendering/state.
-    return sessions;
-  }
-
+async function resolveTuiLocations(sessions: readonly HostLookup[], options: LocationOptions): Promise<Map<string, HerdrLocation>> {
   const client = options.client ?? createHerdrClient();
   // Each named Herdr session is its own server with its own socket and its own
   // workspace-qualified pane ids, so a session is only looked up in the
   // snapshot of the Herdr session it registered.
-  const socketOf = (session: SessionInfo) => options.socketPaths?.get(session.id);
-  const locators = new Map(await Promise.all([...new Set(hosted.map(socketOf))].map(async (socketPath) => {
+  const locators = new Map(await Promise.all([...new Set(sessions.map((session) => session.apiSocket))].map(async (socketPath) => {
     // Injected clients remain isolated for deterministic tests. Production calls
     // share only an already-in-flight snapshot, collapsing concurrent list bursts
     // without caching a result for a later request.
     const snapshotResult = await (options.client ? readSnapshot(client, socketPath) : readCurrentSnapshot(client, socketPath));
     return [socketPath, snapshotLocator(snapshotResult, options)] as const;
   })));
-  return sessions.map((session): SessionInfo => session.herdrPaneId
-    ? { ...session, herdrLocation: locators.get(socketOf(session))!(session.id, session.herdrPaneId) }
-    : { ...session, herdrLocation: { status: "not_hosted" } });
+  return new Map(sessions.map((session) => [session.sessionId, locators.get(session.apiSocket)!(session)]));
 }
 
-function snapshotLocator(snapshotResult: SnapshotResult, options: LocationOptions): (sessionId: string, paneId: string) => HerdrLocation {
+function snapshotLocator(snapshotResult: SnapshotResult, options: LocationOptions): (session: HostLookup) => HerdrLocation {
   if (snapshotResult.ok === false) {
     const reason = snapshotResult.error.code === "HERDR_UNAVAILABLE"
       ? "herdr_unavailable"
       : snapshotResult.error.code === "HERDR_UNSUPPORTED_VERSION"
         ? "unsupported"
         : "command_failed";
-    return (_sessionId, paneId) => unavailable(paneId, reason, snapshotResult.error.message);
+    return (session) => unavailable(session.pane.id, reason, snapshotResult.error.message);
   }
 
   const envelope = record(snapshotResult.data);
@@ -156,7 +142,7 @@ function snapshotLocator(snapshotResult: SnapshotResult, options: LocationOption
   const tabs = recordsField(snapshot, "tabs");
   const workspaces = recordsField(snapshot, "workspaces");
   if (!panes || !tabs || !workspaces) {
-    return (_sessionId, paneId) => unavailable(paneId, "invalid_response", "Herdr snapshot omitted panes, tabs, or workspaces.");
+    return (session) => unavailable(session.pane.id, "invalid_response", "Herdr snapshot omitted panes, tabs, or workspaces.");
   }
 
   const refreshedAt = (options.now ?? Date.now)();
@@ -179,12 +165,13 @@ function snapshotLocator(snapshotResult: SnapshotResult, options: LocationOption
   const tabsById = new Map(keyed(tabs, "tab_id"));
   const workspacesById = new Map(keyed(workspaces, "workspace_id"));
 
-  return (sessionId, paneId) => {
+  return (session) => {
+    const paneId = session.pane.id;
     // Pane ids are workspace-qualified launch aliases and change when a pane is
     // moved. New clients register the Pi session file, which Herdr carries with
     // the terminal across moves. Older clients fall back to a direct pane-id
     // lookup and explicitly become unavailable after a move.
-    const sessionPath = options.sessionPaths?.get(sessionId);
+    const sessionPath = session.sessionFile;
     const pane = sessionPath
       ? panesBySessionPath.get(sessionPath)
       : panesById.get(paneId);

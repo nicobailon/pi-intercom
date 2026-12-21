@@ -1,3 +1,4 @@
+import type { DetectedPane } from "../hosts/host.ts";
 import type { HerdrLocation, HostLocation, HostPane, SessionInfo, SessionRegistration } from "../types.ts";
 
 /*
@@ -5,15 +6,6 @@ import type { HerdrLocation, HostLocation, HostPane, SessionInfo, SessionRegistr
  * older Herdr fields, still sent and read so older and newer pi-intercom
  * versions share one broker. This is the one place that translates between them.
  */
-
-/** The pane this process runs in, and what only the broker may see about it. */
-export interface DetectedPane {
-  pane: HostPane;
-  /** The Pi session file, which the Herdr TUI joins its panes on. */
-  sessionFile?: string;
-  /** The Herdr API socket of the Herdr session that runs this pane. */
-  apiSocket?: string;
-}
 
 // The reasons an older peer's validator accepts in herdrLocation; any other fails its whole roster.
 const OLDER_REASONS = new Set(["herdr_unavailable", "unsupported", "command_failed", "pane_missing", "invalid_response"]);
@@ -52,11 +44,16 @@ function paneOf(session: Pick<SessionInfo, "hostPane" | "herdrPaneId" | "herdrTe
 export function registrationHostFields(detected: DetectedPane | undefined): Pick<SessionRegistration, "hostPane" | "herdrPaneId" | "herdrTerminalId" | "herdrSessionPath" | "herdrSocketPath"> {
   if (!detected) return {};
   return {
-    hostPane: publicPane(detected.pane),
+    hostPane: detected.pane,
     ...herdrAliases(detected.pane),
     ...(detected.sessionFile ? { herdrSessionPath: detected.sessionFile } : {}),
     ...(detected.apiSocket ? { herdrSocketPath: detected.apiSocket } : {}),
   };
+}
+
+/** "not under Herdr", for a session the roster marks not_hosted for older clients and no host locates. */
+export function notHostedNote(session: SessionInfo): string | undefined {
+  return !session.hostLocation && session.herdrLocation?.status === "not_hosted" ? "not under Herdr" : undefined;
 }
 
 /** The pane fields the broker publishes for a registration: both field sets, never the hints. */

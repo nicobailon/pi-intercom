@@ -22,8 +22,8 @@ import { EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, SESSION_HELD_ERROR_CODE } fr
 import type { DeliveryState, SessionInfo, Message, BrokerMessage, ExtensionCapability, MessageControl, MessageReceiptStatus } from "../types.ts";
 import { ExtensionStateManager } from "./extension-state.ts";
 import { assertNoLiveBroker } from "./runtime-claim.ts";
-import { resolveHerdrLocations } from "../hosts/herdr/location.ts";
-import { normalizeRoster, publishedHostFields, withLocations } from "./host-fields.ts";
+import { locateSessions } from "../hosts/index.ts";
+import { publishedHostFields, withLocations } from "./host-fields.ts";
 
 const INTERCOM_DIR = getIntercomDirPath();
 const LISTEN_TARGET = getBrokerListenTarget();
@@ -757,31 +757,13 @@ class IntercomBroker {
           .filter(session => sameScope(session.scopeId, requester.scopeId));
         const sessions = scoped.map(s => s.info);
         const requestId = clientMessage.requestId;
-        // Resolve hosted panes from one bounded live snapshot per Herdr session. Never
-        // retain the result: moved panes must be re-resolved by the next list request.
-        const sessionPaths = new Map(scoped.flatMap(s => s.sessionFile ? [[s.info.id, s.sessionFile] as const] : []));
-        const socketPaths = new Map(scoped.flatMap(s => s.apiSocket ? [[s.info.id, s.apiSocket] as const] : []));
-        // hostLocation comes from each Herdr session's herdrLocation by the rule newer clients apply to an older broker's roster.
-        const respond = (resolved: SessionInfo[]) => writeMessage(socket, {
-          type: "sessions",
-          requestId,
-          sessions: withLocations(sessions, new Map(normalizeRoster(resolved).flatMap(s => s.hostLocation ? [[s.id, s.hostLocation] as const] : []))),
-        });
-        void resolveHerdrLocations(sessions, { sessionPaths, socketPaths })
-          .then(respond)
-          .catch((cause) => {
-            const detail = cause instanceof Error ? cause.message : String(cause);
-            const fallback = sessions.map((session) => {
-              const paneId = session.herdrPaneId ?? session.herdrTerminalId;
-              return {
-                ...session,
-                herdrLocation: paneId
-                  ? { status: "unavailable" as const, paneId, reason: "command_failed" as const, detail }
-                  : { status: "not_hosted" as const },
-              };
-            });
-            respond(fallback);
-          });
+        // Resolve every hosted pane live on each list. Never retain the
+        // result: moved panes must be re-resolved by the next list request.
+        const lookups = scoped.flatMap(({ info, sessionFile, apiSocket }) => info.hostPane
+          ? [{ sessionId: info.id, pane: info.hostPane, ...(sessionFile ? { sessionFile } : {}), ...(apiSocket ? { apiSocket } : {}) }]
+          : []);
+        void locateSessions(lookups)
+          .then((locations) => writeMessage(socket, { type: "sessions", requestId, sessions: withLocations(sessions, locations) }));
         break;
       }
 
