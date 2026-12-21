@@ -209,6 +209,21 @@ function hasUnreadIntercomMessage(context: BoundaryContextPreview): boolean {
   return messages.slice(lastReply + 1).some(isIntercomContextMessage) || context.pendingMessages.some(isIntercomContextMessage);
 }
 
+/**
+ * The same check on the session branch, for an idle session with no boundary preview. Branch entries, unlike context
+ * messages, keep a message that a compaction summarized.
+ */
+function branchHasUnreadIntercomMessage(entries: readonly unknown[]): boolean {
+  const lastReply = entries.findLastIndex((entry) => {
+    const candidate = entry as { type?: unknown; message?: { role?: unknown } } | null;
+    return candidate?.type === "message" && candidate.message?.role === "assistant";
+  });
+  return entries.slice(lastReply + 1).some((entry) => {
+    const candidate = entry as { type?: unknown; customType?: unknown } | null;
+    return candidate?.type === "custom_message" && candidate.customType === "intercom_message";
+  });
+}
+
 export function explicitCrossMachineSendRestriction(
   options: Pick<DeliveryRequest, "to" | "cwd" | "openProjectPaneIfMissing" | "replyTo" | "supersedes" | "retryOf" | "noWake"> & { attachments?: readonly unknown[] },
 ): string | undefined {
@@ -750,6 +765,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
   const wakeWithTriggerTurn = triggerTurnRunsPromptLifecycle(piVersion);
   const busyWaitsForBoundary = busyMessagesWaitForBoundary(piVersion);
   const config: IntercomConfig = loadConfig();
+  let noWakeTimer: NodeJS.Timeout | null = null;
   const askTimeoutMs = getAskTimeoutMs();
   const localExtensions = new Map<string, {
     registration: IntercomExtensionRegistration;
@@ -1444,6 +1460,11 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
         : delivery === "steer" && busyWaitsForBoundary ? { triggerTurn: false }
         : { deliverAs: "steer" }
     );
+    // Only a message that would have started a turn without noWake: inboundTrigger still applies.
+    if (delivery === "trigger" && !trigger && entry.message.noWake && config.noWakeDelayMs !== undefined
+      && shouldTriggerInboundMessage({ ...entry, message: { ...entry.message, noWake: false } }, forceTrigger)) {
+      scheduleNoWakeWake(generation);
+    }
     // Pi before 1.2.0 skips before_agent_start for sendMessage({ triggerTurn: true }) turns (pi#5581),
     // so wake an idle session there with a user prompt that runs the normal prompt lifecycle.
     if (!wakeWithTriggerTurn && triggerContext?.isIdle() && !isIdleWakePending(triggerContext.sessionManager)) {
@@ -1451,6 +1472,33 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       pi.sendUserMessage("New intercom message above.", { deliverAs: "steer" });
     }
     emitMessageReceipt(injectedMessage.id, "injected");
+  }
+  function clearNoWakeTimer(): void {
+    if (noWakeTimer) clearTimeout(noWakeTimer);
+    noWakeTimer = null;
+  }
+  // noWakeDelayMs: a noWake message that an idle session took without a turn starts one after the delay, unless a turn
+  // has read it by then. Messages that come meanwhile share the one wake.
+  function scheduleNoWakeWake(generation: number): void {
+    if (noWakeTimer) return;
+    noWakeTimer = setTimeout(() => {
+      noWakeTimer = null;
+      const ctx = getLiveContext(runtimeContext, generation);
+      if (!ctx) return;
+      // Busy without a run (compaction), or another wake on its way: look again later. A run start clears the timer.
+      if (!ctx.isIdle() || isIdleWakePending(ctx.sessionManager)) {
+        scheduleNoWakeWake(generation);
+        return;
+      }
+      if (!branchHasUnreadIntercomMessage(ctx.sessionManager.getBranch())) return;
+      if (wakeWithTriggerTurn) {
+        pi.sendMessage({ customType: "intercom_wake", content: "New intercom message above.", display: false }, { triggerTurn: true });
+        return;
+      }
+      reserveIdleWake(ctx.sessionManager);
+      pi.sendUserMessage("New intercom message above.", { deliverAs: "steer" });
+    }, config.noWakeDelayMs);
+    noWakeTimer.unref();
   }
   function sendIncomingBrokerMessage(entry: InboundMessageEntry, delivery: "trigger" | "steer", generation = runtimeGeneration): void {
     sendIncomingMessage(entry, delivery, generation);
@@ -2177,6 +2225,8 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     clearNamePollTimer();
     rejectReplyWaiter(new Error("Session replaced"));
     replyTracker.reset();
+    // The replaced session's timer would hold off the next session's wake and then find no live context.
+    clearNoWakeTimer();
     if (previousClient) {
       client = null;
       void previousClient.disconnect().catch(() => undefined);
@@ -2332,6 +2382,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     restoreIntercomSessionId();
     rejectReplyWaiter(new Error("Session shutting down"));
     replyTracker.reset();
+    clearNoWakeTimer();
     agentRunning = false;
     expireHeldInboundMessages("session shut down before injection");
     activeTools.clear();
@@ -2368,6 +2419,8 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     if (!getLiveContext(ctx)) {
       return;
     }
+    // This turn reads every message that came without waking the session.
+    clearNoWakeTimer();
     releaseIdleWake(ctx.sessionManager);
     agentRunning = true;
     if (runtimeContext) flushHeldInboundMessages(runtimeContext, runtimeGeneration);

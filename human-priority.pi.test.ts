@@ -1,4 +1,5 @@
-// Busy delivery measured from a real AgentSession's model inputs and transcript, not mocked delivery options.
+// Busy delivery and noWake wake timing measured from a real AgentSession's model inputs and transcript, not mocked
+// delivery options.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -116,6 +117,8 @@ interface WorkerOptions {
   /** The receiver's intercom config.json; the default holds busy peers for the human. */
   config?: Record<string, unknown>;
   retry?: { enabled: boolean; maxRetries?: number; baseDelayMs?: number };
+  /** The Pi version pi-intercom is told it runs on; the default is the installed one. */
+  piVersion?: string;
 }
 
 async function createPiWorker(name: string, options: WorkerOptions = {}): Promise<PiWorker> {
@@ -158,7 +161,7 @@ async function createPiWorker(name: string, options: WorkerOptions = {}): Promis
     noThemes: true,
     noContextFiles: true,
     extensionFactories: [
-      { name: "pi-intercom", factory: (pi) => piIntercomExtension(pi, installedPiVersion) },
+      { name: "pi-intercom", factory: (pi) => piIntercomExtension(pi, options.piVersion ?? installedPiVersion) },
       {
         name: "priority-probe",
         factory: (pi) => {
@@ -178,7 +181,8 @@ async function createPiWorker(name: string, options: WorkerOptions = {}): Promis
     resourceLoader: loader,
     noTools: "builtin",
     sessionManager: SessionManager.inMemory(repoDir),
-    settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: options.retry ?? { enabled: false } }),
+    // keepRecentTokens: 1 lets a manual compaction run on a short test session.
+    settingsManager: SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 1 }, retry: options.retry ?? { enabled: false } }),
   });
   await session.bindExtensions({
     mode: "tui",
@@ -614,6 +618,112 @@ test("Esc while Pi waits to retry a provider error starts no turn for a message 
     await new Promise((resolve) => setTimeout(resolve, 1000));
     assert.equal(worker.modelCalls(), 1, "Esc gives control to the user: no turn starts");
     assert.ok(transcriptPeers(worker).some((text) => /peer before the retry wait/.test(text)), "the message is in the transcript");
+  } finally {
+    await worker.shutdown().finally(() => fixture.cleanup());
+  }
+});
+
+// The default busyDelivery and installed Pi version; noWakeDelayMs only acts on noWake messages.
+const noWakeConfig = { noWakeDelayMs: 150 };
+
+test("noWakeDelayMs: a noWake message wakes an idle receiver once after the delay", { concurrency: false }, async () => {
+  const fixture = await setupFixture();
+  const worker = await fixture.createWorker("quiet-worker", { config: noWakeConfig });
+  try {
+    const target = await fixture.waitForSession("quiet-worker");
+    assert.equal((await fixture.planner.send(target.id, { messageId: "quiet-a", text: "information only", noWake: true })).delivered, true);
+    await fixture.waitForReceipt("quiet-a", "injected");
+    assert.equal(worker.modelCalls(), 0, "no turn at once");
+    await worker.waitForModelCall(1);
+    assert.ok(worker.modelInputs.some((input) => /information only/.test(input.text)));
+    worker.releaseModel();
+    await worker.waitForSettled(1);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(worker.modelCalls(), 1, "one wake");
+  } finally {
+    await worker.shutdown().finally(() => fixture.cleanup());
+  }
+});
+
+test("noWakeDelayMs: a turn that starts first reads the noWake message, and no wake follows", { concurrency: false }, async () => {
+  const fixture = await setupFixture();
+  const worker = await fixture.createWorker("quiet-first-worker", { config: noWakeConfig });
+  try {
+    const target = await fixture.waitForSession("quiet-first-worker");
+    assert.equal((await fixture.planner.send(target.id, { messageId: "quiet-b", text: "fyi only", noWake: true })).delivered, true);
+    await fixture.waitForReceipt("quiet-b", "injected");
+    const humanRun = worker.session.prompt("human task");
+    await worker.waitForModelCall(1);
+    assert.ok(worker.modelInputs.some((input) => /fyi only/.test(input.text)));
+    worker.releaseModel();
+    await humanRun;
+    await worker.waitForSettled(1);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(worker.modelCalls(), 1, "the human turn read it; no wake after the delay");
+  } finally {
+    await worker.shutdown().finally(() => fixture.cleanup());
+  }
+});
+
+test("noWakeDelayMs: a delay that ends during compaction wakes the session after it", { concurrency: false }, async () => {
+  const fixture = await setupFixture();
+  const worker = await fixture.createWorker("quiet-compact-worker", { config: noWakeConfig });
+  try {
+    const target = await fixture.waitForSession("quiet-compact-worker");
+    const humanRun = worker.session.prompt("human task");
+    await worker.waitForModelCall(1);
+    worker.releaseModel();
+    await humanRun;
+    await worker.waitForSettled(1);
+
+    assert.equal((await fixture.planner.send(target.id, { messageId: "quiet-c", text: "fyi during compaction", noWake: true })).delivered, true);
+    await fixture.waitForReceipt("quiet-c", "injected");
+    const compaction = worker.session.compact().catch((error: unknown) => error);
+    await worker.waitForModelCall(2);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(worker.modelCalls(), 2, "no wake while compaction runs");
+    worker.releaseModel();
+    const compactionResult = await compaction;
+    assert.ok(!(compactionResult instanceof Error), String(compactionResult));
+    await worker.waitForModelCall(3);
+    assert.ok(worker.modelInputs.some((input) => /New intercom message above/.test(input.text)), "the delayed wake started the turn");
+    worker.releaseModel();
+    await worker.waitForSettled(2);
+  } finally {
+    await worker.shutdown().finally(() => fixture.cleanup());
+  }
+});
+
+test("noWakeDelayMs: inboundTrigger never keeps a noWake message from a late wake", { concurrency: false }, async () => {
+  const fixture = await setupFixture();
+  const worker = await fixture.createWorker("quiet-never-worker", { config: { ...noWakeConfig, inboundTrigger: "never" } });
+  try {
+    const target = await fixture.waitForSession("quiet-never-worker");
+    assert.equal((await fixture.planner.send(target.id, { messageId: "quiet-n", text: "fyi, never wake", noWake: true })).delivered, true);
+    await fixture.waitForReceipt("quiet-n", "injected");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(worker.modelCalls(), 0, "the receiver's inboundTrigger wins over the delay");
+  } finally {
+    await worker.shutdown().finally(() => fixture.cleanup());
+  }
+});
+
+test("noWakeDelayMs on Pi 1.2 and later: one hidden intercom_wake message starts the turn", { concurrency: false }, async () => {
+  const fixture = await setupFixture();
+  const worker = await fixture.createWorker("quiet-new-pi-worker", { config: noWakeConfig, piVersion: "1.10.0" });
+  try {
+    const target = await fixture.waitForSession("quiet-new-pi-worker");
+    assert.equal((await fixture.planner.send(target.id, { messageId: "quiet-v", text: "fyi on new Pi", noWake: true })).delivered, true);
+    await fixture.waitForReceipt("quiet-v", "injected");
+    await worker.waitForModelCall(1);
+    assert.ok(worker.modelInputs.some((input) => /fyi on new Pi/.test(input.text)));
+    const wakes = worker.session.sessionManager.getBranch().filter((entry: { type?: string; customType?: string }) => entry.type === "custom_message" && entry.customType === "intercom_wake");
+    assert.equal(wakes.length, 1);
+    assert.equal((wakes[0] as { display?: boolean }).display, false, "the wake does not show in the transcript");
+    worker.releaseModel();
+    await worker.waitForSettled(1);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(worker.modelCalls(), 1, "one wake");
   } finally {
     await worker.shutdown().finally(() => fixture.cleanup());
   }
