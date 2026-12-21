@@ -219,7 +219,7 @@ async function brokerEndpointState(): Promise<EndpointState> {
   }
 }
 
-// Above one scheduling stall on a loaded machine, where a live broker can miss a 1 s deadline.
+// Longer than one scheduling stall on a loaded machine, so a live broker is not called unresponsive.
 const BROKER_PROBE_TIMEOUT_MS = 3_000;
 
 /**
@@ -252,16 +252,6 @@ export function probeBrokerEndpoint(target: BrokerConnectTarget): Promise<Endpoi
     socket.on("close", () => finish("absent"));
     const timeout = setTimeout(() => finish("unresponsive"), BROKER_PROBE_TIMEOUT_MS);
   });
-}
-
-async function checkSocketConnectable(): Promise<boolean> {
-  let target: BrokerConnectTarget;
-  try {
-    target = getBrokerConnectTarget();
-  } catch {
-    return false;
-  }
-  return await probeBrokerEndpoint(target) === "broker";
 }
 
 function acquireSpawnLock(): boolean {
@@ -330,7 +320,7 @@ function releaseSpawnLock(): void {
 async function waitForBroker(timeoutMs = 5000): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    if (await checkSocketConnectable()) {
+    if (await brokerEndpointState() === "broker") {
       return;
     }
     await sleep(100);
