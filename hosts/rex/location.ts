@@ -21,7 +21,7 @@ function readView(data: unknown): SessionView | undefined {
     for (const layer of layers) {
       const blocks = records(layer.blocks);
       if (!blocks) return undefined;
-      for (const block of blocks) tabs.set(block.block_id, tab);
+      for (const block of blocks) if (!tabs.has(block.block_id)) tabs.set(block.block_id, tab);
     }
   }
   return { workspace: { id: view.session_id, label: view.label }, tabs };

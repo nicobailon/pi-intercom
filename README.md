@@ -505,6 +505,7 @@ Create `~/.pi/agent/intercom/config.json`:
 | `enabled` | true | Enable/disable intercom entirely |
 | `replyHint` | true | Include reply instruction in incoming messages |
 | `toolExposure` | `"direct"` | `"direct"` declares the `intercom` tool to the model, as it always has. `"deferred"` registers it without declaring it, which saves the tool description (about 4.2 KB) and its skill line on every request; reach it from codemode scripts as `tools.intercom({...})` instead. Incoming messages and commands are unaffected |
+| `stableId` | unset | Pins the intercom session ID across full process relaunches, like `PI_INTERCOM_STABLE_ID`; one live process holds an ID at a time |
 | `status` | — | Optional custom status suffix shown after the automatic lifecycle status, for example `thinking · researching` |
 | `crossMachine.machineName` | lowercased short hostname | Name peers use for this host in their Herdr saved-machine lists |
 | `crossMachine.remoteCommand` | `"pi-intercom"` | Command invoked through non-interactive SSH on remote machines |
