@@ -1,6 +1,7 @@
 import type { Component } from "@earendil-works/pi-tui";
 import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
+import { locationText } from "./host-display.ts";
 import type { SessionInfo } from "../types.ts";
 
 export function middleTruncate(text: string, maxWidth: number): string {
@@ -31,14 +32,6 @@ export function middleTruncate(text: string, maxWidth: number): string {
 
 export function shortSessionId(sessionId: string): string {
   return sessionId.slice(0, 8);
-}
-
-export function herdrLocationText(session: SessionInfo): string | undefined {
-  const location = session.herdrLocation;
-  if (!location) return undefined;
-  if (location.status === "not_hosted") return "not under Herdr";
-  if (location.status === "unavailable") return `Herdr unavailable (${location.reason}, pane ${location.paneId})`;
-  return `${location.workspace.label} [${location.workspace.id}] / ${location.tab.label} [${location.tab.id}] / ${location.paneId}`;
 }
 
 function sessionTitle(session: SessionInfo, options?: { self?: boolean; sameCwd?: boolean }): string {
@@ -133,8 +126,8 @@ export class SessionListOverlay implements Component {
     lines.push(row());
     lines.push(row(`  ${this.theme.fg("dim", sessionTitle(this.currentSession, { self: true }))}`));
     lines.push(row(`  ${this.theme.fg("dim", `${middleTruncate(this.currentSession.cwd, Math.max(8, contentWidth - 4))} • ${this.currentSession.model}`)}`));
-    const currentHerdrLocation = herdrLocationText(this.currentSession);
-    if (currentHerdrLocation) lines.push(row(`  ${this.theme.fg("dim", currentHerdrLocation)}`));
+    const currentLocation = locationText(this.currentSession, "compact");
+    if (currentLocation) lines.push(row(`  ${this.theme.fg("dim", currentLocation)}`));
     if (this.pool) lines.push(row(`  ${this.theme.fg("dim", `Pool: ${this.pool}`)}`));
     lines.push(row());
     lines.push(border(`├${"─".repeat(contentWidth)}┤`));
@@ -160,8 +153,8 @@ export class SessionListOverlay implements Component {
 
         lines.push(row(`${prefix}${isSelected ? this.theme.fg("accent", title) : title}`));
         lines.push(row(`  ${this.theme.fg("dim", pathText)}`));
-        const sessionHerdrLocation = herdrLocationText(session);
-        if (sessionHerdrLocation) lines.push(row(`  ${this.theme.fg("dim", sessionHerdrLocation)}`));
+        const sessionLocation = locationText(session, "compact");
+        if (sessionLocation) lines.push(row(`  ${this.theme.fg("dim", sessionLocation)}`));
         if (index < endIndex - 1) {
           lines.push(row());
         }

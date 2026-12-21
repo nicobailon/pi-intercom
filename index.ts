@@ -34,8 +34,10 @@ import { homedir } from "node:os";
 import { join as joinPath, resolve as resolvePath } from "node:path";
 import { sameCwd } from "./cwd.ts";
 import { formatContextUsage } from "./format-context.ts";
-import { resolveTargetInCwd, waitForProjectSession, type ProjectPaneLaunch } from "./project-agent.ts";
-import { currentHerdrHost, openProjectPane } from "./hosts/herdr/panes.ts";
+import { openProjectPane, resolveTargetInCwd, waitForProjectSession, type ProjectPaneLaunch } from "./project-agent.ts";
+import { currentHost } from "./hosts/index.ts";
+import { registrationHostFields } from "./broker/host-fields.ts";
+import { locationText } from "./ui/host-display.ts";
 import { relaySenderName } from "./cross-machine-envelope.ts";
 import { runCommand, sendCrossMachine } from "./cross-machine-transport.ts";
 import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
@@ -697,22 +699,15 @@ function sessionDeliveryTarget(session: SessionInfo, sessions: SessionInfo[]): D
     label: formatSessionLabel(session, duplicateSessionNames(sessions), sessionIdPrefixes(sessions).get(session.id)),
   };
 }
-function formatHerdrLocation(session: SessionInfo): string {
-  const location = session.herdrLocation;
-  if (!location) return "";
-  if (location.status === "not_hosted") return "not under Herdr";
-  if (location.status === "unavailable") return `Herdr location unavailable: ${location.reason} (pane ${location.paneId})`;
-  return `Herdr ${location.workspace.label} [${location.workspace.id}] / ${location.tab.label} [${location.tab.id}] / pane ${location.paneId}`;
-}
 function formatSessionListRow(session: SessionInfo, currentCwd: string, isSelf: boolean, idPrefix: string): string {
   const name = session.name || "Unnamed session";
   const tags = [isSelf ? "self" : session.cwd === currentCwd ? "same cwd" : undefined, session.status]
     .filter((tag): tag is string => Boolean(tag));
   const suffix = tags.length ? ` [${tags.join(", ")}]` : "";
   const pane = session.tmuxPane ? ` · tmux ${session.tmuxPane}` : "";
-  const herdrLocation = formatHerdrLocation(session);
-  const herdr = herdrLocation ? ` · ${herdrLocation}` : "";
-  return `• ${name} (${idPrefix}) — ${session.cwd} (${session.model}${formatContextUsage(session)}${pane})${herdr}${suffix}`;
+  const place = locationText(session, "full");
+  const location = place ? ` · ${place}` : "";
+  return `• ${name} (${idPrefix}) — ${session.cwd} (${session.model}${formatContextUsage(session)}${pane})${location}${suffix}`;
 }
 function previewText(value: unknown, maxLength = 72): string | undefined {
   if (typeof value !== "string") {
@@ -1100,17 +1095,10 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
 
     const identity = buildPresenceIdentity(pi, currentIntercomSessionId ?? currentSessionId);
     const tmuxPane = currentTmuxPane();
-    // Herdr TUI exports a launch-time pane alias whose visible id changes when
-    // the pane moves, so registration also carries the stable Pi session file and
-    // the broker resolves both against a fresh snapshot. The Herdr app's
-    // herdr-core terminal address is stable across moves. Workspace and tab are
-    // never registered.
-    const herdrHost = currentHerdrHost();
-    const herdrPaneId = herdrHost?.kind === "tui" ? herdrHost.paneId : undefined;
-    const herdrTerminalId = herdrHost?.kind === "app" ? herdrHost.terminalId : undefined;
-    const herdrSessionPath = herdrPaneId ? liveContext.sessionManager.getSessionFile() : undefined;
-    // A broker started from another Herdr session must read this pane from its own Herdr server.
-    const herdrSocketPath = herdrPaneId ? process.env.HERDR_SOCKET_PATH?.trim() || undefined : undefined;
+    // Registration carries the pane the host detected, never its workspace or
+    // tab: the broker resolves those live on each list. The getter lets only a
+    // host that joins its panes on the Pi session file read it.
+    const detected = currentHost(process.env, { get sessionFile() { return liveContext.sessionManager.getSessionFile(); } });
     return {
       ...identity,
       cwd: liveContext.cwd,
@@ -1120,10 +1108,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       lastActivity: Date.now(),
       status: currentStatus(),
       ...(tmuxPane ? { tmuxPane } : {}),
-      ...(herdrPaneId ? { herdrPaneId } : {}),
-      ...(herdrTerminalId ? { herdrTerminalId } : {}),
-      ...(herdrSessionPath ? { herdrSessionPath } : {}),
-      ...(herdrSocketPath ? { herdrSocketPath } : {}),
+      ...registrationHostFields(detected),
       // handleIncomingMessage confirms every message it accepts; one that lands mid-reload goes unconfirmed.
       acknowledgesReceipts: true,
       ...(localExtensions.size > 0
@@ -2877,9 +2862,9 @@ Usage:
             const currentSession = sessions.find(s => s.id === mySessionId);
             const location = [workspaceId && `workspace: ${workspaceId}`, tabId && `tab: ${tabId}`].filter(Boolean).join(", ");
             const otherSessions = sessions.filter((s) => s.id !== mySessionId && (!location || (
-              s.herdrLocation?.status === "current"
-              && (!workspaceId || s.herdrLocation.workspace.id === workspaceId)
-              && (!tabId || s.herdrLocation.tab.id === tabId)
+              s.hostLocation?.status === "current"
+              && (!workspaceId || s.hostLocation.workspace.id === workspaceId)
+              && (!tabId || s.hostLocation.tab.id === tabId)
             )));
 
             if (!currentSession) {

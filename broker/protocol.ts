@@ -34,6 +34,28 @@ function isHerdrLocation(value: unknown): boolean {
     && typeof value.refreshedAt === "number";
 }
 
+// Any kind and any reason: a newer peer's host must not get its registration or roster refused.
+function isHostKind(value: unknown): boolean {
+  return typeof value === "string" && value.length > 0;
+}
+
+function isHostPane(value: unknown): boolean {
+  return isRecord(value) && isHostKind(value.kind) && typeof value.id === "string";
+}
+
+function isHostLocation(value: unknown): boolean {
+  if (!isRecord(value) || !isHostKind(value.kind) || typeof value.paneId !== "string") return false;
+  if (value.status === "unavailable") {
+    return typeof value.reason === "string" && (value.detail === undefined || typeof value.detail === "string");
+  }
+  if (value.status !== "current" || !isRecord(value.workspace) || !isRecord(value.tab)) return false;
+  return typeof value.workspace.id === "string"
+    && typeof value.workspace.label === "string"
+    && typeof value.tab.id === "string"
+    && typeof value.tab.label === "string"
+    && typeof value.refreshedAt === "number";
+}
+
 function isMessageReceiptStatus(value: unknown): value is MessageReceiptStatus {
   return value === "receiver_received"
     || value === "queued"
@@ -242,6 +264,12 @@ export function isSessionInfo(value: unknown): value is SessionInfo {
   if (value.herdrLocation !== undefined && !isHerdrLocation(value.herdrLocation)) {
     return false;
   }
+  if (value.hostPane !== undefined && !isHostPane(value.hostPane)) {
+    return false;
+  }
+  if (value.hostLocation !== undefined && !isHostLocation(value.hostLocation)) {
+    return false;
+  }
 
   return value.trustedLocal === undefined || typeof value.trustedLocal === "boolean";
 }
@@ -287,6 +315,9 @@ export function isSessionRegistration(value: unknown): value is SessionRegistrat
     return false;
   }
   if (value.herdrSocketPath !== undefined && typeof value.herdrSocketPath !== "string") {
+    return false;
+  }
+  if (value.hostPane !== undefined && !isHostPane(value.hostPane)) {
     return false;
   }
   if (value.acknowledgesReceipts !== undefined && typeof value.acknowledgesReceipts !== "boolean") {

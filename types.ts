@@ -31,6 +31,36 @@ export type HerdrLocation =
       detail?: string;
     };
 
+/**
+ * The pane a session runs in, in its host's own form: `kind` names the host
+ * and pane type ("herdr-tui", "herdr-app"), `id` the pane. Any kind is
+ * accepted, so a newer peer's host doesn't get its registration or roster refused.
+ */
+export interface HostPane {
+  kind: string;
+  id: string;
+}
+
+/** A hosted session's live place. Each host maps its own levels onto workspace, tab and pane. */
+export type HostLocation =
+  | {
+      status: "current";
+      kind: string;
+      workspace: { id: string; label: string };
+      tab: { id: string; label: string };
+      paneId: string;
+      /** Time when the broker asked the host. */
+      refreshedAt: number;
+    }
+  | {
+      status: "unavailable";
+      kind: string;
+      paneId: string;
+      /** Each host says why in its own words, such as "pane_missing". */
+      reason: string;
+      detail?: string;
+    };
+
 export interface SessionInfo {
   id: string;
   /** Broker-owned lifetime of this live endpoint. */
@@ -68,6 +98,12 @@ export interface SessionInfo {
   /** Present on list responses. `current` is freshly resolved for that request;
    *  other states explicitly distinguish non-Herdr sessions from failures. */
   herdrLocation?: HerdrLocation;
+  /** The pane the session runs in, whichever host runs it. herdrPaneId and
+   *  herdrTerminalId are the older names for a Herdr pane and are still sent. */
+  hostPane?: HostPane;
+  /** Present on list responses for located sessions, freshly resolved for that
+   *  request. herdrLocation is the older name for a Herdr one and is still sent. */
+  hostLocation?: HostLocation;
 }
 
 export type SessionHolder = Pick<SessionInfo, "pid" | "cwd" | "name">;
@@ -148,7 +184,7 @@ export interface ExtensionCapability {
   ownerEligible: boolean;
 }
 
-export type SessionRegistration = Omit<SessionInfo, "id" | "endpointEpoch" | "peerUid" | "trustedLocal" | "herdrLocation"> & {
+export type SessionRegistration = Omit<SessionInfo, "id" | "endpointEpoch" | "peerUid" | "trustedLocal" | "herdrLocation" | "hostLocation"> & {
   extensions?: ExtensionCapability[];
   /** Broker-only join hint; never returned in the public roster. */
   herdrSessionPath?: string;
