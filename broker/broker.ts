@@ -77,6 +77,8 @@ interface ConnectedSession {
   /** Stable Pi session identity used only for live Herdr snapshot joins. This
    * is a self-asserted local-client hint, not authenticated location evidence. */
   herdrSessionPath?: string;
+  /** Herdr API socket of the client's own Herdr session, also a self-asserted local-client hint. */
+  herdrSocketPath?: string;
   acknowledgesReceipts: boolean;
   /** Heartbeat interval the client promised; absent for clients that never heartbeat. */
   livenessIntervalMs?: number;
@@ -583,6 +585,7 @@ class IntercomBroker {
           ownerOrder: previous?.ownerOrder ?? this.nextOwnerOrder++,
           extensions,
           ...(session.herdrSessionPath ? { herdrSessionPath: session.herdrSessionPath } : {}),
+          ...(session.herdrSocketPath ? { herdrSocketPath: session.herdrSocketPath } : {}),
           acknowledgesReceipts: session.acknowledgesReceipts === true,
           ...(session.livenessIntervalMs !== undefined ? { livenessIntervalMs: session.livenessIntervalMs } : {}),
           lastInboundAt: Date.now(),
@@ -695,18 +698,15 @@ class IntercomBroker {
         if (!requester || requester.socket !== socket) {
           throw new Error("List session not found");
         }
-        const sessions = Array.from(this.sessions.values())
-          .filter(session => sameScope(session.scopeId, requester.scopeId))
-          .map(s => s.info);
+        const scoped = Array.from(this.sessions.values())
+          .filter(session => sameScope(session.scopeId, requester.scopeId));
+        const sessions = scoped.map(s => s.info);
         const requestId = clientMessage.requestId;
-        // Resolve all hosted panes from one bounded live snapshot. Never retain
-        // the result: moved panes must be re-resolved by the next list request.
-        const herdrSessionPaths = new Map(
-          Array.from(this.sessions.values())
-            .filter(session => sameScope(session.scopeId, requester.scopeId) && session.herdrSessionPath)
-            .map(session => [session.info.id, session.herdrSessionPath!] as const),
-        );
-        void resolveHerdrLocations(sessions, { sessionPaths: herdrSessionPaths })
+        // Resolve hosted panes from one bounded live snapshot per Herdr session. Never
+        // retain the result: moved panes must be re-resolved by the next list request.
+        const herdrSessionPaths = new Map(scoped.flatMap(s => s.herdrSessionPath ? [[s.info.id, s.herdrSessionPath] as const] : []));
+        const herdrSocketPaths = new Map(scoped.flatMap(s => s.herdrSocketPath ? [[s.info.id, s.herdrSocketPath] as const] : []));
+        void resolveHerdrLocations(sessions, { sessionPaths: herdrSessionPaths, socketPaths: herdrSocketPaths })
           .then((resolvedSessions) => writeMessage(socket, { type: "sessions", requestId, sessions: resolvedSessions }))
           .catch((cause) => {
             const detail = cause instanceof Error ? cause.message : String(cause);

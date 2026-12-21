@@ -1067,6 +1067,8 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     const herdrPaneId = herdrHost?.kind === "tui" ? herdrHost.paneId : undefined;
     const herdrTerminalId = herdrHost?.kind === "app" ? herdrHost.terminalId : undefined;
     const herdrSessionPath = herdrPaneId ? liveContext.sessionManager.getSessionFile() : undefined;
+    // A broker started from another Herdr session must read this pane from its own Herdr server.
+    const herdrSocketPath = herdrPaneId ? process.env.HERDR_SOCKET_PATH?.trim() || undefined : undefined;
     return {
       ...identity,
       cwd: liveContext.cwd,
@@ -1079,6 +1081,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       ...(herdrPaneId ? { herdrPaneId } : {}),
       ...(herdrTerminalId ? { herdrTerminalId } : {}),
       ...(herdrSessionPath ? { herdrSessionPath } : {}),
+      ...(herdrSocketPath ? { herdrSocketPath } : {}),
       // handleIncomingMessage confirms every message it accepts; one that lands mid-reload goes unconfirmed.
       acknowledgesReceipts: true,
       ...(localExtensions.size > 0
