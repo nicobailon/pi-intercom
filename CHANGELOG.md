@@ -4,6 +4,9 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+### Added
+- `noWakeDelayMs` in `config.json`: a `noWake` message that an idle session took without a turn starts one after that many milliseconds, unless a turn has read it by then. Messages that arrive while it waits share one wake, and `inboundTrigger` still applies. Unset keeps today's behavior. Thanks to [@jaedync](https://github.com/jaedync) for issue #232 and #233.
+
 ### Changed
 - In the Herdr desktop app, `list` calls that run at the same time now share one `herdr-app ls` instead of starting one each, so a burst of lists from many sessions stays fast. A later list still runs a fresh `ls`, so a moved pane shows up right away. Thanks to [@jgautheron](https://github.com/jgautheron) for #228.
 

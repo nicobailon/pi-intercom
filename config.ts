@@ -67,6 +67,12 @@ export interface IntercomConfig {
   /** Delivery priority for peers arriving during interactive agent runs */
   busyDelivery: BusyDeliveryPolicy;
 
+  /**
+   * How long an idle session waits before a message sent with noWake starts a turn anyway, unless a turn read it by
+   * then. Unset: a noWake message never starts a turn. 0: it starts one at once.
+   */
+  noWakeDelayMs?: number;
+
   /** Optional custom status suffix shown after automatic lifecycle status */
   status?: string;
 
@@ -186,6 +192,15 @@ export function loadConfig(): IntercomConfig {
         throw new Error(`"busyDelivery" must be "steer" or "human-first"`);
       }
       config.busyDelivery = parsedConfig.busyDelivery;
+    }
+
+    if (Object.hasOwn(parsedConfig, "noWakeDelayMs")) {
+      const value = parsedConfig.noWakeDelayMs;
+      // setTimeout fires at once for a delay that does not fit a 32-bit signed integer.
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > 2_147_483_647) {
+        throw new Error(`"noWakeDelayMs" must be a non-negative integer number of milliseconds`);
+      }
+      config.noWakeDelayMs = value;
     }
 
     if (Object.hasOwn(parsedConfig, "replyHint")) {

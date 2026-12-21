@@ -163,6 +163,37 @@ test("loadConfig rejects invalid busyDelivery values", async () => {
   }
 });
 
+test("loadConfig reads noWakeDelayMs, unset by default", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
+  try {
+    mkdirSync(join(root, "intercom"), { recursive: true });
+    await withAgentDir(root, () => {
+      assert.equal(loadConfig().noWakeDelayMs, undefined);
+      writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ noWakeDelayMs: 15000 }));
+      assert.equal(loadConfig().noWakeDelayMs, 15000);
+      writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ noWakeDelayMs: 0 }));
+      assert.equal(loadConfig().noWakeDelayMs, 0);
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("loadConfig rejects a noWakeDelayMs that is not a non-negative integer", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
+  try {
+    mkdirSync(join(root, "intercom"), { recursive: true });
+    await withAgentDir(root, () => {
+      for (const value of [-1, 1.5, "15s", null, 2_147_483_648]) {
+        writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ noWakeDelayMs: value }));
+        assert.throws(() => loadConfig(), /"noWakeDelayMs" must be a non-negative integer/, String(value));
+      }
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("loadConfig reads herdr.projectPlacement, defaulting to pane", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
   try {
