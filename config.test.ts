@@ -184,7 +184,7 @@ test("loadConfig rejects a noWakeDelayMs that is not a non-negative integer", as
   try {
     mkdirSync(join(root, "intercom"), { recursive: true });
     await withAgentDir(root, () => {
-      for (const value of [-1, 1.5, "15s", null]) {
+      for (const value of [-1, 1.5, "15s", null, 2_147_483_648]) {
         writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ noWakeDelayMs: value }));
         assert.throws(() => loadConfig(), /"noWakeDelayMs" must be a non-negative integer/, String(value));
       }

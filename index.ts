@@ -1479,15 +1479,16 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
   }
   // noWakeDelayMs: a noWake message that an idle session took without a turn starts one after the delay, unless a turn
   // has read it by then. Messages that come meanwhile share the one wake.
-  function scheduleNoWakeWake(generation: number): void {
+  function scheduleNoWakeWake(generation: number, delayMs = config.noWakeDelayMs): void {
     if (noWakeTimer) return;
     noWakeTimer = setTimeout(() => {
       noWakeTimer = null;
       const ctx = getLiveContext(runtimeContext, generation);
       if (!ctx) return;
-      // Busy without a run (compaction), or another wake on its way: look again later. A run start clears the timer.
+      // Busy without a run (compaction), or another wake on its way: look again later, at least 100 ms on so a 0 delay
+      // cannot spin. A run start clears the timer.
       if (!ctx.isIdle() || isIdleWakePending(ctx.sessionManager)) {
-        scheduleNoWakeWake(generation);
+        scheduleNoWakeWake(generation, Math.max(delayMs ?? 0, 100));
         return;
       }
       if (!branchHasUnreadIntercomMessage(ctx.sessionManager.getBranch())) return;
@@ -1497,7 +1498,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       }
       reserveIdleWake(ctx.sessionManager);
       pi.sendUserMessage("New intercom message above.", { deliverAs: "steer" });
-    }, config.noWakeDelayMs);
+    }, delayMs);
     noWakeTimer.unref();
   }
   function sendIncomingBrokerMessage(entry: InboundMessageEntry, delivery: "trigger" | "steer", generation = runtimeGeneration): void {

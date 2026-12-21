@@ -196,7 +196,8 @@ export function loadConfig(): IntercomConfig {
 
     if (Object.hasOwn(parsedConfig, "noWakeDelayMs")) {
       const value = parsedConfig.noWakeDelayMs;
-      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+      // setTimeout fires at once for a delay that does not fit a 32-bit signed integer.
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > 2_147_483_647) {
         throw new Error(`"noWakeDelayMs" must be a non-negative integer number of milliseconds`);
       }
       config.noWakeDelayMs = value;
