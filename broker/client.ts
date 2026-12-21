@@ -56,7 +56,6 @@ function getLivenessTimeoutMs(): number {
 // After an event-loop stall, the timers phase runs an expired deadline before the poll phase
 // reads a broker reply that is already buffered on the socket. Deferring the timeout callback by
 // one I/O turn (setImmediate runs after poll) lets that reply settle the request first.
-// The returned canceller clears the deferred callback too, so a settled request never times out.
 function startRequestDeadline(ms: number, onTimeout: () => void): () => void {
   let deferred: NodeJS.Immediate | undefined;
   const timer = setTimeout(() => {
