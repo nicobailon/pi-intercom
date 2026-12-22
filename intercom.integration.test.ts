@@ -427,7 +427,7 @@ test("opt-in TCP broker requires endpoint state and evicts silent clients", { co
     assert.deepEqual(registerMessages, [{
       type: "registered",
       sessionId: "authorized-tcp-client",
-      features: ["extension-bus-v1", "exact-send-v1"],
+      features: ["extension-bus-v1", "exact-send-v1", "strict-send-v1"],
     }]);
 
     // TCP retains #164's half-open-peer cleanup, unlike local pipes/Unix sockets.

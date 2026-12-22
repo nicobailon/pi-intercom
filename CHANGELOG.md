@@ -4,6 +4,12 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+### Added
+- `IntercomClient.sendExact({ id, epoch }, options)` hands a message to one connected session registration or fails. `id` is the session's full ID and `epoch` the `endpointEpoch` that `listSessions()` returned for it. Unlike `send`, it never looks the target up by name or ID prefix, never holds the message for a session that disconnected or hands it to another session with the same name and folder, and never retries against a session that registered again: those fail with `E_TARGET_NOT_FOUND` or `E_TARGET_REBOUND`, and neither is marked retryable. It is for an extension that was given permission to message one session only.
+  - A delivered result always says `socket_delivered`, never `queued`. That means the broker wrote the message to that session's connection, and a session that acknowledges receipts confirmed it got it; it does not mean the message was read.
+  - An `id` or `epoch` that is missing, empty or not a string fails with `E_INVALID_TARGET`. The broker advertises `strict-send-v1`; against a broker without it `sendExact` fails with `E_STRICT_UNSUPPORTED`. In both cases nothing is sent.
+  - A `messageId` already used for an ordinary `send`, or for a strict send to another registration, fails with `E_MESSAGE_ID_REUSE` instead of being answered from the earlier result.
+
 ## [0.20.0] - 2026-12-21
 
 ### Highlights

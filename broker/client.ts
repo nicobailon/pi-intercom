@@ -6,7 +6,7 @@ import { getBrokerConnectTarget, type BrokerConnectTarget } from "./paths.ts";
 import { normalizeRoster } from "./host-fields.ts";
 import { isMessage, isMessageControl, isMessageReceipt, isSessionInfo } from "./protocol.ts";
 import { getIntercomScopeId } from "../config.ts";
-import { EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, SESSION_HELD_ERROR_CODE, type DeliveryDetails } from "../types.ts";
+import { EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, SESSION_HELD_ERROR_CODE, STRICT_SEND_FEATURE, type DeliveryDetails } from "../types.ts";
 import type {
   Attachment,
   BrokerMessage,
@@ -650,7 +650,29 @@ export class IntercomClient extends EventEmitter {
     });
   }
 
-  async send(to: string, options: SendOptions): Promise<SendResult> {
+  send(to: string, options: SendOptions): Promise<SendResult> {
+    return this.deliver(to, options);
+  }
+
+  /**
+   * Hands a message to one connected endpoint or fails. `target` is a session's full ID and the `endpointEpoch` of
+   * its registration, both as `listSessions()` returned them. It is never resolved by name or ID prefix, never
+   * queued for a disconnected session or handed to another one, and never retried against a new registration: a
+   * target that is gone fails with E_TARGET_NOT_FOUND, one that registered again with E_TARGET_REBOUND, and neither
+   * is retryable. Anything but a non-empty string for `id` or `epoch` fails with E_INVALID_TARGET, and a broker
+   * without STRICT_SEND_FEATURE with E_STRICT_UNSUPPORTED; in both cases nothing is written. The frame is written
+   * before this returns.
+   *
+   * `delivered` with `delivery: "socket_delivered"` means the broker wrote the message to that endpoint's
+   * connection, and, for a session that acknowledges receipts, that the session confirmed it got it. It does not
+   * mean the message was read. A strict send is never answered `queued`. A `messageId` already used for an
+   * ordinary `send`, or for a strict send to another registration, fails with E_MESSAGE_ID_REUSE.
+   */
+  sendExact(target: { id: string; epoch: string }, options: SendOptions): Promise<SendResult> {
+    return this.deliver(target?.id, options, { epoch: target?.epoch });
+  }
+
+  private async deliver(to: string, options: SendOptions, strict?: { epoch: string }): Promise<SendResult> {
     let socket: net.Socket;
     try {
       socket = this.requireActiveSocket();
@@ -659,6 +681,12 @@ export class IntercomClient extends EventEmitter {
     }
     
     const messageId = options.messageId ?? randomUUID();
+    if (strict) {
+      // Strictness comes from the call, never from the shape of its arguments: a missing epoch is refused, not sent loosely.
+      const refused = (reason: string, code: string): SendResult => ({ id: messageId, delivered: false, reason, delivery: "failed", code, retryable: false, outcomeKnown: true });
+      if (typeof to !== "string" || !to || typeof strict.epoch !== "string" || !strict.epoch) return refused("Strict send requires a session id and its endpoint epoch", "E_INVALID_TARGET");
+      if (!this.supportsFeature(STRICT_SEND_FEATURE)) return refused("The intercom broker does not support strict sends", "E_STRICT_UNSUPPORTED");
+    }
     const message: Message = {
       id: messageId,
       timestamp: Date.now(),
@@ -676,7 +704,7 @@ export class IntercomClient extends EventEmitter {
       },
     };
 
-    const sendOnce = (targetId?: string, targetEpoch?: string): Promise<SendResult> => new Promise((resolve, reject) => {
+    const sendOnce = (exact?: { targetId: string; targetEpoch: string; strict?: true }): Promise<SendResult> => new Promise((resolve, reject) => {
       const wrappedResolve = (result: SendResult) => {
         clearDeadline();
         resolve(result);
@@ -694,12 +722,16 @@ export class IntercomClient extends EventEmitter {
       this.pendingSends.set(messageId, { resolve: wrappedResolve, reject: wrappedReject });
 
       try {
-        writeMessage(socket, { type: "send", to, message, ...(targetId && targetEpoch ? { targetId, targetEpoch } : {}) });
+        writeMessage(socket, { type: "send", to, message, ...exact });
       } catch (error) {
         this.pendingSends.delete(messageId);
         wrappedReject(toError(error));
       }
     });
+
+    if (strict) {
+      return sendOnce({ targetId: to, targetEpoch: strict.epoch, strict: true });
+    }
 
     if (!this.supportsFeature(EXACT_SEND_FEATURE) || options.replyTo) {
       return sendOnce();
@@ -717,10 +749,10 @@ export class IntercomClient extends EventEmitter {
 
     const target = await resolveTarget();
     if (!target) return sendOnce();
-    const result = await sendOnce(target.id, target.epoch);
+    const result = await sendOnce({ targetId: target.id, targetEpoch: target.epoch });
     if (result.code !== "E_TARGET_REBOUND") return result;
     const reboundTarget = await resolveTarget();
-    return reboundTarget ? sendOnce(reboundTarget.id, reboundTarget.epoch) : result;
+    return reboundTarget ? sendOnce({ targetId: reboundTarget.id, targetEpoch: reboundTarget.epoch }) : result;
   }
 
   cancelMessage(messageId: string): Promise<SendResult> {
