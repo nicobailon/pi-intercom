@@ -12,8 +12,13 @@ export interface RemoteAgent {
   name: string;
   sessionId?: string;
   cwd?: string;
-  /** Herdr agent_status, e.g. "idle" or "working". */
+  /** Herdr agent_status or the intercom roster status, e.g. "idle" or "working". */
   status?: string;
+}
+
+export interface RemoteSessionList {
+  machine: SavedMachine;
+  sessions: RemoteAgent[];
 }
 
 export interface DiscoveredRemoteAgent {
@@ -128,6 +133,8 @@ async function listSshAgents(host: string, deps: DiscoveryDeps & { remoteCommand
       return [{
         name: typeof row.name === "string" && row.name && row.name !== "(unnamed)" ? row.name : row.id,
         sessionId: row.id,
+        ...(typeof row.cwd === "string" ? { cwd: row.cwd } : {}),
+        ...(typeof row.status === "string" && row.status !== "?" ? { status: row.status } : {}),
       }];
     });
   }
@@ -152,22 +159,47 @@ function findAgent(agents: RemoteAgent[], explicit: ReturnType<typeof parseCross
   return matches[0];
 }
 
+/** Saved Herdr machines, or none when Herdr is not installed. */
+export async function listKnownMachines(deps: DiscoveryDeps): Promise<SavedMachine[]> {
+  return listSavedMachines(deps).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+}
+
+/** Picks the machine a `name@<label>` send goes to: an enabled saved Herdr machine, else the label as an SSH host. */
+async function resolveRemoteMachine(label: string, deps: DiscoveryDeps): Promise<{ machine: SavedMachine; saved: boolean }> {
+  const saved = (await listKnownMachines(deps)).filter((machine) => machine.label.toLowerCase() === label.toLowerCase());
+  const selected = saved.filter((machine) => machine.enabled);
+  if (selected.length > 1) {
+    throw new Error(`Saved Herdr machine label "${label}" is ambiguous; expected exactly one enabled machine.`);
+  }
+  if (selected.length === 1) return { machine: selected[0]!, saved: true };
+  if (saved.length > 0) {
+    throw new Error(`Saved Herdr machine "${label}" is disabled; enable it in Herdr to send there.`);
+  }
+  if (!SSH_HOST.test(label)) {
+    throw new Error(`"${label}" is not a saved Herdr machine or a plain SSH host name (letters, digits, ".", "_", "-").`);
+  }
+  return { machine: { label, target: label, enabled: true }, saved: false };
+}
+
+/** The intercom sessions a `name@<label>` send can reach, from that machine's roster over SSH. */
+export async function listRemoteSessions(
+  label: string,
+  deps: DiscoveryDeps & { remoteCommand: string },
+): Promise<RemoteSessionList> {
+  const { machine } = await resolveRemoteMachine(label, deps);
+  return { machine, sessions: await listSshAgents(machine.target, deps) };
+}
+
 export async function discoverRemoteAgent(
   target: string,
   deps: DiscoveryDeps & { remoteCommand: string },
 ): Promise<DiscoveredRemoteAgent> {
   const explicit = parseCrossMachineTarget(target);
-  // Herdr is optional: without it, the machine label is used as an SSH host.
-  const saved = (await listSavedMachines(deps).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  })).filter((machine) => machine.label.toLowerCase() === explicit.machineLabel.toLowerCase());
-  const selected = saved.filter((machine) => machine.enabled);
-  if (selected.length > 1) {
-    throw new Error(`Saved Herdr machine label "${explicit.machineLabel}" is ambiguous; expected exactly one enabled machine.`);
-  }
-  if (selected.length === 1) {
-    const machine = selected[0]!;
+  const { machine, saved } = await resolveRemoteMachine(explicit.machineLabel, deps);
+  if (saved) {
     const where = `saved Herdr machine "${machine.label}"`;
     const herdrAgent = findAgent(await listMachineAgents(machine, deps), explicit, where);
     if (herdrAgent) return { machine, agent: herdrAgent };
@@ -181,17 +213,11 @@ export async function discoverRemoteAgent(
     }
     return { machine, agent };
   }
-  if (saved.length > 0) {
-    throw new Error(`Saved Herdr machine "${explicit.machineLabel}" is disabled; enable it in Herdr to send there.`);
-  }
 
-  const host = explicit.machineLabel;
-  if (!SSH_HOST.test(host)) {
-    throw new Error(`"${host}" is not a saved Herdr machine or a plain SSH host name (letters, digits, ".", "_", "-").`);
-  }
+  const host = machine.target;
   const agent = findAgent(await listSshAgents(host, deps), explicit, `"${host}"`);
   if (!agent) {
     throw new Error(`No live Pi agent on "${host}" exactly matches "${explicit.agentTarget}". Run \`${deps.remoteCommand} list\` there to see session names.`);
   }
-  return { machine: { label: host, target: host, enabled: true }, agent };
+  return { machine, agent };
 }

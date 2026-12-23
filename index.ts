@@ -39,7 +39,7 @@ import { currentHost, hostNames } from "./hosts/index.ts";
 import { registrationHostFields } from "./broker/host-fields.ts";
 import { locationText } from "./ui/host-display.ts";
 import { relaySenderName } from "./cross-machine-envelope.ts";
-import { runCommand, sendCrossMachine } from "./cross-machine-transport.ts";
+import { listRemote, runCommand, sendCrossMachine, type RemoteListing } from "./cross-machine-transport.ts";
 import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
 import { formatHandoverMessage, generateHandoverBody, readGitState } from "./handover.ts";
 import { isIdleWakePending, releaseIdleWake, reserveIdleWake } from "./idle-wake.ts";
@@ -246,6 +246,19 @@ function isClosedAskReply(result: SendResult): boolean {
 // A deferred tool is reachable only from a codemode script, so hints must name the script call.
 function intercomCallHint(exposure: ToolExposure, call: string): string {
   return exposure === "deferred" ? `tools.${call}` : call;
+}
+
+function remoteListingText(listing: RemoteListing, exposure: ToolExposure): string {
+  if ("machines" in listing) {
+    const sshHint = "A host that `ssh <host>` reaches without a password or host-key prompt also works as a machine name.";
+    if (listing.machines.length === 0) return `No saved Herdr machines. ${sshHint} List its sessions with ${intercomCallHint(exposure, `intercom({ action: "list-remote", machine: "<host>" })`)}.`;
+    const rows = listing.machines.map((machine) => `- ${machine.label}${machine.enabled ? "" : " (disabled)"}`);
+    return `**Saved Herdr machines:**\n${rows.join("\n")}\n\nList the sessions on one with ${intercomCallHint(exposure, `intercom({ action: "list-remote", machine: "<label>" })`)}. ${sshHint}`;
+  }
+  const label = listing.machine.label;
+  if (listing.sessions.length === 0) return `No intercom sessions are connected on ${label}.`;
+  const rows = listing.sessions.map((session) => `- ${[session.name, session.status, session.cwd, session.sessionId].filter(Boolean).join(" · ")}`);
+  return `**Sessions on ${label}:**\n${rows.join("\n")}\n\nSend with ${intercomCallHint(exposure, `intercom({ action: "send", to: "<name>@${label}", message: "..." })`)}. When two sessions share a name, use "<session-id>@${label}".`;
 }
 
 function closedAskText(target: string, address = target, exposure: ToolExposure = "direct"): string {
@@ -2746,7 +2759,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     name: "intercom",
     label: "Intercom",
     exposure: config.toolExposure,
-    description: `Send a message to another pi session running on this machine.
+    description: `Send a message to another pi session on this machine, or on another machine over SSH.
 Use this to communicate findings, request help, or coordinate work with other sessions.
 
 Target a session by name, full session ID, or the short id shown in parentheses
@@ -2758,6 +2771,9 @@ Usage:
   intercom({ action: "list-cwd" })                → List sessions in the current working directory
   intercom({ action: "list-cwd", cwd: "/path" })  → List sessions in a specific directory
   intercom({ action: "send", to: "name-or-id", message: "..." })  → Send message
+  intercom({ action: "list-remote" })             → List saved Herdr machines
+  intercom({ action: "list-remote", machine: "box" }) → List the sessions on another machine
+  intercom({ action: "send", to: "name@box", message: "..." }) → Send to a session on another machine over SSH
   intercom({ action: "send", to: "name-or-id", message: "...", noWake: true }) → Information only: an idle receiver reads it on its next turn instead of starting one
   intercom({ action: "send", cwd: "/path", openProjectPaneIfMissing: true, message: "..." }) → Open a visible ${hostNames()} project pane when needed, then send
   intercom({ action: "ask", to: "name-or-id", message: "..." })   → Ask and wait for reply
@@ -2771,8 +2787,8 @@ Usage:
       "Use to coordinate with other local pi sessions: list peers, send updates, ask for help, or check intercom connectivity.",
 
     parameters: Type.Object({
-      action: StringEnum(["list", "list-cwd", "send", "ask", "handover", "reply", "pending", "status", "cancel"] as const, {
-        description: "Action: 'list', 'list-cwd', 'send', 'ask', 'handover', 'reply', 'pending', 'status', or 'cancel'. 'handover' summarizes this session with the current model and sends it to the target, which acts on it; 'message' is the optional next task.",
+      action: StringEnum(["list", "list-cwd", "list-remote", "send", "ask", "handover", "reply", "pending", "status", "cancel"] as const, {
+        description: "Action: 'list', 'list-cwd', 'list-remote', 'send', 'ask', 'handover', 'reply', 'pending', 'status', or 'cancel'. 'handover' summarizes this session with the current model and sends it to the target, which acts on it; 'message' is the optional next task.",
       }),
       to: Type.Optional(Type.String({
         description: "Target session: name, full session ID, or the short id shown in parentheses by 'list' (a leading ID prefix resolves; when no session has this exact name or ID, a leading name prefix shared by exactly one connected session also resolves, otherwise use the full name). For send/ask/handover with cwd, omit to target the sole live session in that cwd or the newly opened project-pane session. For 'reply', disambiguates the pending ask.",
@@ -2813,6 +2829,9 @@ Usage:
       tabId: Type.Optional(Type.String({
         description: "For 'list': only show peers in this tab: a Herdr tab or Rex window ID, the second bracketed ID in a `list` location.",
       })),
+      machine: Type.Optional(Type.String({
+        description: "For 'list-remote' only: the saved Herdr machine or SSH host whose sessions to list. Omit to list saved Herdr machines.",
+      })),
       noWake: Type.Optional(Type.Boolean({
         description: "For 'send' only: true delivers the message without starting a turn in an idle receiver; it reads the message on its next turn. Use for information that needs no action or reply. Ignored when the send is a reply to an ask.",
       })),
@@ -2831,9 +2850,26 @@ Usage:
 
       syncPresenceIdentity(ctx.sessionManager.getSessionId());
 
-      const { action, to, message, attachments, replyTo, messageId, supersedes, retryOf, cwd, openProjectPaneIfMissing, focus, noWake, workspaceId, tabId } = params;
+      const { action, to, message, attachments, replyTo, messageId, supersedes, retryOf, cwd, openProjectPaneIfMissing, focus, noWake, workspaceId, tabId, machine } = params;
 
       switch (action) {
+        case "list-remote": {
+          try {
+            const listing = await listRemote(machine?.trim() || undefined, { remoteCommand: config.crossMachine.remoteCommand });
+            return {
+              content: [{ type: "text", text: remoteListingText(listing, config.toolExposure) }],
+              details: "machines" in listing
+                ? { machines: listing.machines }
+                : { machine: listing.machine.label, sessions: listing.sessions },
+            };
+          } catch (error) {
+            return {
+              content: [{ type: "text", text: `Failed to list remote sessions: ${getErrorMessage(error)}` }],
+              details: { error: true },
+            };
+          }
+        }
+
         case "list": {
           try {
             const mySessionId = connectedClient.sessionId;
@@ -3209,7 +3245,8 @@ Usage:
       const action = typeof args.action === "string" ? args.action : "intercom";
       const target = typeof context.state.recipientLabel === "string"
         ? context.state.recipientLabel
-        : typeof args.to === "string" && args.to.trim() ? args.to.trim() : undefined;
+        : typeof args.to === "string" && args.to.trim() ? args.to.trim()
+          : typeof args.machine === "string" && args.machine.trim() ? args.machine.trim() : undefined;
       const messageText = context.expanded && typeof args.message === "string"
         ? args.message
         : previewText(args.message, 96);

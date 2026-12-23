@@ -26,6 +26,7 @@ text(calls);
 
 ```text
 intercom({ action: "list-cwd", cwd?: "/repo" })   # peers in a directory (default: yours); "list" shows every peer
+intercom({ action: "list-remote", machine? })      # saved Herdr machines; with machine, the sessions there
 intercom({ action: "send", to, message })          # fire-and-forget, returns at once
 intercom({ action: "ask", to, message })           # waits for the reply
 intercom({ action: "pending" })                    # asks waiting on you: sender, message id, age, preview
@@ -35,7 +36,7 @@ intercom({ action: "reply", message, to? })        # answers an ask; `to` picks 
 ## Targeting
 
 - `to` plus `cwd` uses the directory as a guard.
-- `name@machine` or `<session-id>@machine` reaches a session on another machine: a saved Herdr machine, or any host `ssh machine` reaches without a prompt. Only `send` and `handover` work across machines: no `ask`, `replyTo`, attachments or `cwd`.
+- `name@machine` or `<session-id>@machine` reaches a session on another machine: a saved Herdr machine, or any host `ssh machine` reaches without a prompt. Find the names with `list-remote` and `machine`; Herdr pane titles are not session names. Only `send` and `handover` work across machines: no `ask`, `replyTo`, attachments or `cwd`.
 - Address sessions by name or id. Herdr pane and Rex block ids in `list` show location only.
 
 ## Asking and replying

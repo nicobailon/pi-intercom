@@ -4,6 +4,9 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+### Added
+- `list-remote` shows which sessions you can message on another machine. Without `machine` it lists your saved Herdr machines and contacts none of them. With `machine`, it lists the intercom sessions there that a `name@machine` send can reach, with name, session ID, status and working directory, using the same machine lookup and batch-mode SSH as a send. Before this, the only way to learn a valid name was a failed send. The CLI has it too: `pi-intercom list-remote [--machine <machine>] [--json]`, which needs no local broker. The `intercom` tool description now mentions `name@machine` sends, so the model's cached prompt is rebuilt once after updating.
+
 ## [0.20.0] - 2026-12-21
 
 ### Highlights
