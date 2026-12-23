@@ -6,6 +6,7 @@
  *   npx --yes tsx ~/.pi/agent/npm/node_modules/pi-intercom/cli.ts list [--json]
  *   npx --yes tsx ~/.pi/agent/npm/node_modules/pi-intercom/cli.ts send --to worker --text "build failed" [--no-wake] [--name <bridge-name>] [--json]
  *   npx --yes tsx ~/.pi/agent/npm/node_modules/pi-intercom/cli.ts ask --to worker --text "status?" [--timeout-ms N] [--name <bridge-name>] [--json]
+ *   npx --yes tsx ~/.pi/agent/npm/node_modules/pi-intercom/cli.ts list-remote [--machine <label-or-ssh-host>] [--json]
  *
  * The CLI registers as a regular session, so it shows up in the roster and
  * replies can be routed back to it while it stays connected (`ask`).
@@ -29,17 +30,18 @@ import {
   resolveOrigin,
   type CrossMachineEnvelope,
 } from "./cross-machine-envelope.ts";
-import { sendCrossMachine, type CrossMachineDelivery } from "./cross-machine-transport.ts";
+import { listRemote, sendCrossMachine, type CrossMachineDelivery, type RemoteListing } from "./cross-machine-transport.ts";
 import { parseCrossMachineTarget } from "./cross-machine-discovery.ts";
 import type { CrossMachineProvenance, Message, SessionInfo, SessionRegistration } from "./types.ts";
 
-export const CLI_USAGE = `usage: pi-intercom <list|send|ask> [--to <name|session-id>] [--text <message>]
-                        [--timeout-ms <n>] [--no-wake] [--name <session-name>] [--json]`;
+export const CLI_USAGE = `usage: pi-intercom <list|list-remote|send|ask> [--to <name|session-id>] [--text <message>]
+                        [--machine <machine>] [--timeout-ms <n>] [--no-wake] [--name <session-name>] [--json]`;
 
 export const DEFAULT_ASK_TIMEOUT_MS = 120_000;
 
 export interface CliOptions {
-  command: "list" | "send" | "ask" | "relay";
+  command: "list" | "list-remote" | "send" | "ask" | "relay";
+  machine: string | null;
   to: string | null;
   text: string | null;
   envelopeStdin: boolean;
@@ -54,6 +56,7 @@ export class CliUsageError extends Error {}
 export function parseCliArgs(argv: readonly string[]): CliOptions {
   const opts: CliOptions = {
     command: null as unknown as CliOptions["command"],
+    machine: null,
     to: null,
     text: null,
     envelopeStdin: false,
@@ -64,7 +67,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
   };
 
   const [command, ...rest] = argv;
-  if (command !== "list" && command !== "send" && command !== "ask" && command !== "relay") {
+  if (command !== "list" && command !== "list-remote" && command !== "send" && command !== "ask" && command !== "relay") {
     throw new CliUsageError(`unknown command: ${String(command)}\n${CLI_USAGE}`);
   }
   opts.command = command;
@@ -94,7 +97,9 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     if (value === undefined) {
       throw new CliUsageError(`missing value for ${arg}\n${CLI_USAGE}`);
     }
-    if (arg === "--to") {
+    if (arg === "--machine") {
+      opts.machine = value;
+    } else if (arg === "--to") {
       opts.to = value;
     } else if (arg === "--text") {
       opts.text = value;
@@ -119,7 +124,8 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
   } else {
     if (opts.envelopeStdin) throw new CliUsageError(`--envelope-stdin is only valid for relay\n${CLI_USAGE}`);
     if (opts.noWake && opts.command !== "send") throw new CliUsageError(`--no-wake is only valid for send\n${CLI_USAGE}`);
-    if (opts.command !== "list") {
+    if (opts.machine !== null && opts.command !== "list-remote") throw new CliUsageError(`--machine is only valid for list-remote\n${CLI_USAGE}`);
+    if (opts.command !== "list" && opts.command !== "list-remote") {
       if (!opts.to) throw new CliUsageError(`--to is required for ${opts.command}\n${CLI_USAGE}`);
       if (!opts.text) throw new CliUsageError(`--text is required for ${opts.command}\n${CLI_USAGE}`);
     }
@@ -145,6 +151,7 @@ export interface CliDeps {
   readStdin?: () => Promise<string>;
   crossMachineSend?: (target: string, text: string, origin: ReturnType<typeof resolveOrigin>) => Promise<CrossMachineDelivery>;
   machineName?: string;
+  listRemote?: (machine: string | undefined) => Promise<RemoteListing>;
 }
 
 export function buildCliRegistration(name: string, now = Date.now(), runtimeFallbackAlias = false): SessionRegistration {
@@ -196,6 +203,26 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
     }
   } catch (error) {
     return reportFailure(error instanceof Error ? error.message : String(error));
+  }
+
+  // Reads Herdr and SSH only, so it works without a local broker.
+  if (opts.command === "list-remote") {
+    if (!deps.listRemote) return reportFailure("remote listing is unavailable");
+    try {
+      const listing = await deps.listRemote(opts.machine ?? undefined);
+      if (opts.json) {
+        out.write(`${JSON.stringify({ ok: true, ...listing }, null, 2)}\n`);
+      } else if ("machines" in listing) {
+        for (const machine of listing.machines) out.write(`${machine.label}\t${machine.enabled ? "enabled" : "disabled"}\t${machine.target}\n`);
+      } else {
+        for (const session of listing.sessions) {
+          out.write(`${session.name}@${listing.machine.label}\t${session.sessionId ?? "?"}\t${session.status ?? "?"}\t${session.cwd ?? "?"}\n`);
+        }
+      }
+      return 0;
+    } catch (error) {
+      return reportFailure(`remote listing failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   const registrationName = relayEnvelope ? relaySenderName(relayEnvelope.origin) : opts.name;
@@ -340,6 +367,7 @@ export async function runMain(argv: readonly string[] = process.argv.slice(2)): 
     crossMachineSend: (target, text, origin) => sendCrossMachine(target, text, origin, {
       remoteCommand: config.crossMachine.remoteCommand,
     }),
+    listRemote: (machine) => listRemote(machine, { remoteCommand: config.crossMachine.remoteCommand }),
   });
 }
 

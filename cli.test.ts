@@ -253,6 +253,47 @@ test("runCli treats name@machine as an explicit remote address before local deli
   assert.equal(client.sends.length, 0);
 });
 
+test("parseCliArgs accepts list-remote with an optional --machine only there", () => {
+  assert.equal(parseCliArgs(["list-remote"]).machine, null);
+  assert.equal(parseCliArgs(["list-remote", "--machine", "pcai", "--json"]).machine, "pcai");
+  assert.throws(() => parseCliArgs(["list", "--machine", "pcai"]), /--machine is only valid for list-remote/);
+});
+
+test("runCli list-remote lists machines and sessions without connecting to the local broker", async () => {
+  const client = new FakeClient({ connectError: new Error("no broker") });
+  const machine = { label: "pcai", target: "ssh://agent@pcai:2222", enabled: true };
+  const requested: Array<string | undefined> = [];
+  const listRemote = async (label: string | undefined) => {
+    requested.push(label);
+    return label
+      ? { machine, sessions: [{ name: "worker", sessionId: "01a27c37-9061-77cb-a014-259a636584f6", status: "idle", cwd: "/srv" }] }
+      : { machines: [machine, { label: "old", target: "old.example", enabled: false }] };
+  };
+  const machinesOut = new MemorySink();
+  assert.equal(await runCli(["list-remote"], { client, out: machinesOut, err: new MemorySink(), listRemote }), 0);
+  assert.equal(machinesOut.text(), "pcai\tenabled\tssh://agent@pcai:2222\nold\tdisabled\told.example\n");
+  const sessionsOut = new MemorySink();
+  assert.equal(await runCli(["list-remote", "--machine", "pcai"], { client, out: sessionsOut, err: new MemorySink(), listRemote }), 0);
+  assert.equal(sessionsOut.text(), "worker@pcai\t01a27c37-9061-77cb-a014-259a636584f6\tidle\t/srv\n");
+  const jsonOut = new MemorySink();
+  assert.equal(await runCli(["list-remote", "--machine", "pcai", "--json"], { client, out: jsonOut, err: new MemorySink(), listRemote }), 0);
+  assert.deepEqual(JSON.parse(jsonOut.text()), { ok: true, ...(await listRemote("pcai")) });
+  assert.deepEqual(requested, [undefined, "pcai", "pcai", "pcai"]);
+  assert.equal(client.registrations.length, 0);
+});
+
+test("runCli list-remote --json reports a listing failure", async () => {
+  const out = new MemorySink();
+  const code = await runCli(["list-remote", "--machine", "pcai", "--json"], {
+    client: new FakeClient(),
+    out,
+    err: new MemorySink(),
+    listRemote: async () => { throw new Error("ssh: Could not resolve hostname pcai"); },
+  });
+  assert.equal(code, 1);
+  assert.deepEqual(JSON.parse(out.text()), { ok: false, error: "remote listing failed: ssh: Could not resolve hostname pcai" });
+});
+
 test("runCli and discovery share the explicit remote address corpus", async () => {
   for (const target of ["reviewer@workstation", "00000000-0000-4000-8000-000000000001@workstation"]) {
     assert.doesNotThrow(() => parseCrossMachineTarget(target));

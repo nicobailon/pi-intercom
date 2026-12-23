@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   DISCOVERY_TIMEOUT_MS,
   discoverRemoteAgent,
+  listKnownMachines,
   listMachineAgents,
+  listRemoteSessions,
   parseCrossMachineTarget,
   parseRemoteAgents,
   parseSavedMachines,
@@ -149,7 +151,7 @@ test("a machine Herdr does not know, or any machine without Herdr installed, is 
       return { code: 0, stdout: intercomList, stderr: "" };
     };
     const match = await discoverRemoteAgent("HOST@buildbox.local", { run, herdrBin: "herdr", remoteCommand: "/opt/bin/pi-intercom" });
-    assert.deepEqual(match.agent, { name: "host", sessionId: fakeSessionId });
+    assert.deepEqual(match.agent, { name: "host", sessionId: fakeSessionId, cwd: "/srv", status: "idle" });
     assert.equal(match.machine.target, "buildbox.local");
     assert.deepEqual(sshCalls, [
       ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "buildbox.local", "/opt/bin/pi-intercom list --json"],
@@ -269,4 +271,35 @@ test("a reachable selected machine reports an exact-match miss in Herdr and its 
     discoverRemoteAgent("missing@workstation", { run, herdrBin: "herdr", remoteCommand: "pi-intercom" }),
     /No live Pi agent.*exactly matches "missing" in `herdr agent list` or `pi-intercom list`/,
   );
+});
+
+test("listing known machines reads Herdr only and is empty without Herdr", async () => {
+  const calls: string[] = [];
+  const withHerdr: CommandRunner = async (command, args) => {
+    calls.push([command, ...args].join(" "));
+    return { code: 0, stdout: machines, stderr: "" };
+  };
+  assert.deepEqual((await listKnownMachines({ run: withHerdr, herdrBin: "herdr" })).map((machine) => machine.label), ["laptop", "Workstation", "disabled"]);
+  assert.deepEqual(calls, ["herdr machine list --json"]);
+  const noHerdr: CommandRunner = async () => { throw Object.assign(new Error("spawn herdr ENOENT"), { code: "ENOENT" }); };
+  assert.deepEqual(await listKnownMachines({ run: noHerdr, herdrBin: "herdr" }), []);
+});
+
+test("listing a machine's sessions uses the same machine and roster a send would", async () => {
+  const sshCalls: string[][] = [];
+  const run: CommandRunner = async (command, args) => {
+    if (command === "herdr") return { code: 0, stdout: machines, stderr: "" };
+    sshCalls.push(args);
+    return { code: 0, stdout: intercomList, stderr: "" };
+  };
+  const saved = await listRemoteSessions("workstation", { run, herdrBin: "herdr", remoteCommand: "pi-intercom" });
+  assert.equal(saved.machine.label, "Workstation");
+  // The listing CLI's own roster entry is not a session anyone can message.
+  assert.deepEqual(saved.sessions, [{ name: "host", sessionId: fakeSessionId, cwd: "/srv", status: "idle" }]);
+  const direct = await listRemoteSessions("buildbox.local", { run, herdrBin: "herdr", remoteCommand: "pi-intercom" });
+  assert.equal(direct.machine.target, "buildbox.local");
+  assert.deepEqual(sshCalls.map((args) => args.at(-2)), ["workstation.example", "buildbox.local"]);
+  await assert.rejects(listRemoteSessions("disabled", { run, herdrBin: "herdr", remoteCommand: "pi-intercom" }), /is disabled/);
+  await assert.rejects(listRemoteSessions("-oProxyCommand=x", { run, herdrBin: "herdr", remoteCommand: "pi-intercom" }), /not a saved Herdr machine or a plain SSH host name/);
+  assert.equal(sshCalls.length, 2);
 });
