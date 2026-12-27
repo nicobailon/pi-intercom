@@ -36,7 +36,7 @@ intercom({ action: "reply", message, to? })        # answers an ask; `to` picks 
 ## Targeting
 
 - `to` plus `cwd` uses the directory as a guard.
-- `name@machine` or `<session-id>@machine` reaches a session on another machine: a saved Herdr machine, or any host `ssh machine` reaches without a prompt. Find the names with `list-remote` and `machine`; Herdr pane titles are not session names. Only `send` and `handover` work across machines: no `ask`, `replyTo`, attachments or `cwd`.
+- `name@machine` or `<session-id>@machine` reaches a session on another machine: a saved Herdr machine, or any host `ssh machine` reaches without a prompt. Get the target from `list-remote` with `machine` and send to the `<session-id>@machine` address it shows: a bare name can match a different Herdr agent there. Herdr pane titles are not session names. Only `send` and `handover` work across machines: no `ask`, `replyTo`, attachments or `cwd`.
 - Address sessions by name or id. Herdr pane and Rex block ids in `list` show location only.
 
 ## Asking and replying

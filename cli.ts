@@ -216,7 +216,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
         for (const machine of listing.machines) out.write(`${machine.label}\t${machine.enabled ? "enabled" : "disabled"}\t${machine.target}\n`);
       } else {
         for (const session of listing.sessions) {
-          out.write(`${session.name}@${listing.machine.label}\t${session.sessionId ?? "?"}\t${session.status ?? "?"}\t${session.cwd ?? "?"}\n`);
+          out.write(`${session.address ?? "-"}\t${session.name}\t${session.status ?? "?"}\t${session.cwd ?? "?"}\n`);
         }
       }
       return 0;

@@ -295,11 +295,38 @@ test("listing a machine's sessions uses the same machine and roster a send would
   const saved = await listRemoteSessions("workstation", { run, herdrBin: "herdr", remoteCommand: "pi-intercom" });
   assert.equal(saved.machine.label, "Workstation");
   // The listing CLI's own roster entry is not a session anyone can message.
-  assert.deepEqual(saved.sessions, [{ name: "host", sessionId: fakeSessionId, cwd: "/srv", status: "idle" }]);
+  assert.deepEqual(saved.sessions, [{ name: "host", sessionId: fakeSessionId, cwd: "/srv", status: "idle", address: `${fakeSessionId}@Workstation` }]);
   const direct = await listRemoteSessions("buildbox.local", { run, herdrBin: "herdr", remoteCommand: "pi-intercom" });
   assert.equal(direct.machine.target, "buildbox.local");
   assert.deepEqual(sshCalls.map((args) => args.at(-2)), ["workstation.example", "buildbox.local"]);
   await assert.rejects(listRemoteSessions("disabled", { run, herdrBin: "herdr", remoteCommand: "pi-intercom" }), /is disabled/);
   await assert.rejects(listRemoteSessions("-oProxyCommand=x", { run, herdrBin: "herdr", remoteCommand: "pi-intercom" }), /not a saved Herdr machine or a plain SSH host name/);
   assert.equal(sshCalls.length, 2);
+});
+
+test("a listed address reaches the listed session, even when a Herdr agent has its name or the name has spaces", async () => {
+  const listed = "00000000-0000-4000-8000-000000000002";
+  const run: CommandRunner = async (command, args) => {
+    if (command === "herdr" && args[0] === "machine") return { code: 0, stdout: machines, stderr: "" };
+    // Herdr lists a different session under the name the roster uses.
+    if (command === "herdr") return { code: 0, stdout: agentList([{ name: "worker", sessionId: fakeSessionId }]), stderr: "" };
+    return { code: 0, stdout: JSON.stringify({ ok: true, sessions: [
+      { name: "worker", id: listed, model: "m", status: "idle", cwd: "/srv" },
+      { name: "fix login bug", id: "00000000-0000-4000-8000-000000000003", model: "m", status: "idle", cwd: "/srv" },
+      { name: "planner", id: "planner-stable", model: "m", status: "idle", cwd: "/srv" },
+    ] }), stderr: "" };
+  };
+  const deps = { run, herdrBin: "herdr", remoteCommand: "pi-intercom" };
+  const { sessions } = await listRemoteSessions("workstation", deps);
+  assert.deepEqual(sessions.map((session) => session.address), [
+    `${listed}@Workstation`,
+    "00000000-0000-4000-8000-000000000003@Workstation",
+    // A non-UUID ID would be matched as a name, so no address is offered.
+    undefined,
+  ]);
+  // The name alone reaches the Herdr agent, not the session list-remote showed.
+  assert.equal((await discoverRemoteAgent("worker@workstation", deps)).agent.sessionId, fakeSessionId);
+  for (const session of sessions.filter((row) => row.address)) {
+    assert.equal((await discoverRemoteAgent(session.address!, deps)).agent.sessionId, session.sessionId);
+  }
 });

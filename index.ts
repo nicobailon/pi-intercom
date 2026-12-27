@@ -257,8 +257,12 @@ function remoteListingText(listing: RemoteListing, exposure: ToolExposure): stri
   }
   const label = listing.machine.label;
   if (listing.sessions.length === 0) return `No intercom sessions are connected on ${label}.`;
-  const rows = listing.sessions.map((session) => `- ${[session.name, session.status, session.cwd, session.sessionId].filter(Boolean).join(" · ")}`);
-  return `**Sessions on ${label}:**\n${rows.join("\n")}\n\nSend with ${intercomCallHint(exposure, `intercom({ action: "send", to: "<name>@${label}", message: "..." })`)}. When two sessions share a name, use "<session-id>@${label}".`;
+  const rows = listing.sessions.map((session) => {
+    const details = [session.status, session.cwd].filter(Boolean).join(" · ");
+    const address = session.address ?? `no address (session ID "${session.sessionId}" is not a UUID)`;
+    return `- ${address} — ${session.name}${details ? ` · ${details}` : ""}`;
+  });
+  return `**Sessions on ${label}:**\n${rows.join("\n")}\n\nSend to a listed address: ${intercomCallHint(exposure, `intercom({ action: "send", to: "<session-id>@${label}", message: "..." })`)}. The address always reaches that session; a name can also match a different Herdr agent.`;
 }
 
 function closedAskText(target: string, address = target, exposure: ToolExposure = "direct"): string {
@@ -2773,7 +2777,7 @@ Usage:
   intercom({ action: "send", to: "name-or-id", message: "..." })  → Send message
   intercom({ action: "list-remote" })             → List saved Herdr machines
   intercom({ action: "list-remote", machine: "box" }) → List the sessions on another machine
-  intercom({ action: "send", to: "name@box", message: "..." }) → Send to a session on another machine over SSH
+  intercom({ action: "send", to: "session-id@box", message: "..." }) → Send to a session on another machine over SSH, at an address from list-remote
   intercom({ action: "send", to: "name-or-id", message: "...", noWake: true }) → Information only: an idle receiver reads it on its next turn instead of starting one
   intercom({ action: "send", cwd: "/path", openProjectPaneIfMissing: true, message: "..." }) → Open a visible ${hostNames()} project pane when needed, then send
   intercom({ action: "ask", to: "name-or-id", message: "..." })   → Ask and wait for reply

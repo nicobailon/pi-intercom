@@ -16,9 +16,18 @@ export interface RemoteAgent {
   status?: string;
 }
 
+export interface RemoteSession extends RemoteAgent {
+  /**
+   * `<session-id>@<machine>`, which a send resolves to exactly this session. A name can also match
+   * a differently named Herdr agent, or contain spaces a target can't carry. Unset when the
+   * session ID is not a full UUID: a send would treat it as a name.
+   */
+  address?: string;
+}
+
 export interface RemoteSessionList {
   machine: SavedMachine;
-  sessions: RemoteAgent[];
+  sessions: RemoteSession[];
 }
 
 export interface DiscoveredRemoteAgent {
@@ -190,7 +199,10 @@ export async function listRemoteSessions(
   deps: DiscoveryDeps & { remoteCommand: string },
 ): Promise<RemoteSessionList> {
   const { machine } = await resolveRemoteMachine(label, deps);
-  return { machine, sessions: await listSshAgents(machine.target, deps) };
+  const sessions = (await listSshAgents(machine.target, deps)).map((session): RemoteSession => (
+    session.sessionId && FULL_SESSION_UUID.test(session.sessionId) ? { ...session, address: `${session.sessionId}@${machine.label}` } : session
+  ));
+  return { machine, sessions };
 }
 
 export async function discoverRemoteAgent(

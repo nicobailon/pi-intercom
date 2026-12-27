@@ -6327,12 +6327,12 @@ test("list-remote lists saved Herdr machines without SSH, then a machine's sessi
 
     const sessions = await intercomTool.execute("list-remote-sessions", { action: "list-remote", machine: "workstation" }, new AbortController().signal, undefined, harness.ctx);
     const text = sessions.content[0]?.text ?? "";
-    assert.match(text, /\*\*Sessions on workstation:\*\*\n- reviewer · idle · \/srv · 01a27c37-9061-77cb-a014-259a636584f6\n/);
-    assert.match(text, /to: "<name>@workstation"/);
+    assert.match(text, /\*\*Sessions on workstation:\*\*\n- 01a27c37-9061-77cb-a014-259a636584f6@workstation — reviewer · idle · \/srv\n/);
+    assert.match(text, /to: "<session-id>@workstation"/);
     assert.doesNotMatch(text, /pi-intercom-cli/);
     assert.deepEqual(sessions.details, {
       machine: "workstation",
-      sessions: [{ name: "reviewer", sessionId: "01a27c37-9061-77cb-a014-259a636584f6", cwd: "/srv", status: "idle" }],
+      sessions: [{ name: "reviewer", sessionId: "01a27c37-9061-77cb-a014-259a636584f6", cwd: "/srv", status: "idle", address: "01a27c37-9061-77cb-a014-259a636584f6@workstation" }],
     });
     assert.equal(readFileSync(sshLog, "utf8").trim(), "-o BatchMode=yes -o ConnectTimeout=5 workstation.example pi-intercom list --json");
 
