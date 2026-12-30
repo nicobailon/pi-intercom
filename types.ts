@@ -129,6 +129,8 @@ export interface Message {
   noWake?: boolean;
   /** The sender's host tab, shown instead of its synthesized name when it has no name of its own. */
   senderTab?: string;
+  /** The start of the sender's ID that no other session in its roster shares, shown with senderTab. */
+  senderIdPrefix?: string;
   provenance?: MessageProvenance;
   crossMachine?: CrossMachineProvenance;
   content: {

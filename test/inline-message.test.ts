@@ -358,3 +358,11 @@ test("the header shows an unnamed sender's tab, but a session's own name wins", 
   assert.match(header({ ...from, runtimeFallbackAlias: true }), /From: ma \[31min \(session-\) /);
   assert.match(header(from), /From: sender \(/);
 });
+
+test("a tab header uses the sender's unique ID prefix only when it fits the sender's ID", () => {
+  const header = (senderIdPrefix: string) => new InlineMessageComponent(
+    { ...from, id: "01a2c713-034d-77cc", runtimeFallbackAlias: true }, { ...message, senderTab: "test", senderIdPrefix }, theme as never,
+  ).render(100)[0]!;
+  assert.match(header("01a2c713-034d"), /From: test \(01a2c713-034d\) /);
+  for (const bogus of ["ffffffff-034d", "01a2"]) assert.match(header(bogus), /From: test \(01a2c713\) /);
+});

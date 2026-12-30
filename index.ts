@@ -38,7 +38,7 @@ import { openProjectPane, resolveTargetInCwd, waitForProjectSession, type Projec
 import { currentHost, hostNames } from "./hosts/index.ts";
 import { registrationHostFields } from "./broker/host-fields.ts";
 import { locationText } from "./ui/host-display.ts";
-import { senderTabLabel, sessionTabLabel } from "./session-label.ts";
+import { senderTabLabel, sessionIdPrefixes, sessionTabLabel } from "./session-label.ts";
 import { relaySenderName } from "./cross-machine-envelope.ts";
 import { runCommand, sendCrossMachine } from "./cross-machine-transport.ts";
 import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
@@ -563,27 +563,6 @@ function duplicateSessionNames(sessions: SessionInfo[]): Set<string> {
       .filter((name): name is string => Boolean(name))
       .filter((name, index, names) => names.indexOf(name) !== index)
   );
-}
-function sessionIdPrefixes(sessions: SessionInfo[]): Map<string, string> {
-  const prefixes = new Map<string, string>();
-  for (const session of sessions) {
-    let longestSharedPrefix = 0;
-    for (const other of sessions) {
-      if (other.id === session.id) {
-        continue;
-      }
-      let length = 0;
-      while (length < session.id.length && session.id[length] === other.id[length]) {
-        length += 1;
-      }
-      longestSharedPrefix = Math.max(longestSharedPrefix, length);
-    }
-    const minimumLength = Math.max(8, longestSharedPrefix + 1);
-    const groupBoundary = session.id.indexOf("-", minimumLength);
-    const length = groupBoundary === -1 ? minimumLength : groupBoundary;
-    prefixes.set(session.id, session.id.slice(0, length));
-  }
-  return prefixes;
 }
 function parseSubagentIntercomPayload(payload: unknown): { to: string; message: string; requestId?: string } | null {
   if (typeof payload !== "object" || payload === null) {

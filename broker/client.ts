@@ -4,7 +4,7 @@ import { randomUUID } from "crypto";
 import { writeMessage, createMessageReader } from "./framing.ts";
 import { getBrokerConnectTarget, type BrokerConnectTarget } from "./paths.ts";
 import { normalizeRoster } from "./host-fields.ts";
-import { sessionTab } from "../session-label.ts";
+import { sessionIdPrefixes, sessionTab } from "../session-label.ts";
 import { isMessage, isMessageControl, isMessageReceipt, isSessionInfo } from "./protocol.ts";
 import { getIntercomScopeId } from "../config.ts";
 import { EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, SESSION_HELD_ERROR_CODE, type DeliveryDetails } from "../types.ts";
@@ -101,7 +101,7 @@ export class IntercomClient extends EventEmitter {
   private disconnectError: Error | null = null;
   private livenessTimer: NodeJS.Timeout | null = null;
   /** From the latest roster. */
-  private ownTab: string | undefined;
+  private ownTab: { senderTab: string; senderIdPrefix: string } | undefined;
   private livenessInFlight = false;
 
   private failPending(error: Error): void {
@@ -632,7 +632,8 @@ export class IntercomClient extends EventEmitter {
       const wrappedResolve = (sessions: SessionInfo[]) => {
         clearDeadline();
         const self = sessions.find((session) => session.id === this._sessionId);
-        this.ownTab = self ? sessionTab(self) : undefined;
+        const tab = self && sessionTab(self);
+        this.ownTab = tab ? { senderTab: tab, senderIdPrefix: sessionIdPrefixes(sessions).get(self.id)! } : undefined;
         resolve(sessions);
       };
       const wrappedReject = (error: Error) => {
@@ -673,7 +674,7 @@ export class IntercomClient extends EventEmitter {
       replyTo: options.replyTo,
       expectsReply: options.expectsReply,
       noWake: options.noWake,
-      ...(this.ownTab ? { senderTab: this.ownTab } : {}),
+      ...this.ownTab,
       provenance: options.provenance,
       crossMachine: options.crossMachine,
       content: {
