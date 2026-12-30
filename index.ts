@@ -1418,7 +1418,8 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     pi.sendMessage(
       {
         customType: "intercom_message",
-        content: `**From ${senderDisplay}** (${entry.from.cwd})${replyInstruction}\n\n_${deliveryMetadata}_\n\n${entry.bodyText}`,
+        // A relay's cwd is that of its SSH process, not of the session that sent the message.
+        content: `**From ${senderDisplay}**${injectedMessage.crossMachine ? "" : ` (${entry.from.cwd})`}${replyInstruction}\n\n_${deliveryMetadata}_\n\n${entry.bodyText}`,
         display: true,
         details: deliveredEntry,
       },
@@ -2022,7 +2023,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
             crossMachine: true,
           });
           return {
-            content: [{ type: "text", text: `Message sent to ${remoteTarget} over SSH (origin identity is SSH-asserted)` }],
+            content: [{ type: "text", text: `Message sent to ${remoteTarget}` }],
             details: { delivered: true, crossMachine: true, machine: remote.machine.label, target: remote.agent.name, trust: "ssh-asserted" },
           };
         } catch (remoteError) {

@@ -6790,3 +6790,24 @@ test("registered inline renderer follows real CustomMessageComponent rebuild and
     });
   }
 });
+
+test("the model sees a local sender's cwd, but not a relay process's", { concurrency: false }, async () => {
+  const { default: piIntercomExtension } = await import("./index.ts");
+  const { planner, cleanup } = await setupClients();
+  const harness = createExtensionHarness("header-receiver");
+  try {
+    piIntercomExtension(harness.pi as never);
+    await harness.emitLifecycle("session_start");
+    const receiver = await waitForSessionByName(planner, "header-receiver");
+    const origin = { name: "worker", sessionId: "origin-session", machine: "laptop" };
+    await planner.send(receiver.id, { text: "relayed", crossMachine: { type: "ssh-relay", version: 1, origin, trust: "ssh-asserted" } });
+    await planner.send(receiver.id, { text: "local" });
+    await waitForCondition(() => harness.sentMessages.length === 2, "both messages");
+    const [relayed, local] = harness.sentMessages.map((sent) => sent.message.content!.split("\n")[0]);
+    assert.equal(relayed, "**From worker@laptop · unverified cross-machine**");
+    assert.equal(local, `**From planner** (${repoDir})`);
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    await cleanup();
+  }
+});
