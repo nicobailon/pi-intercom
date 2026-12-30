@@ -127,6 +127,8 @@ export interface Message {
   expectsReply?: boolean;
   /** Sender asked that this message not start a turn in an idle receiver. */
   noWake?: boolean;
+  /** The sender's host tab, shown instead of its synthesized name when it has no name of its own. */
+  senderTab?: string;
   provenance?: MessageProvenance;
   crossMachine?: CrossMachineProvenance;
   content: {

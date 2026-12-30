@@ -349,3 +349,12 @@ test("cached rows follow resize and shared expansion", () => {
     }
   }
 });
+
+test("the header shows an unnamed sender's tab, but a session's own name wins", () => {
+  const header = (sender: SessionInfo) => stripVTControlCharacters(
+    new InlineMessageComponent(sender, { ...message, senderTab: "ma\x1b[31min\n" }, theme as never).render(100)[0]!,
+  );
+  // Control characters in the reported tab are removed.
+  assert.match(header({ ...from, runtimeFallbackAlias: true }), /From: ma \[31min \(session-\) /);
+  assert.match(header(from), /From: sender \(/);
+});

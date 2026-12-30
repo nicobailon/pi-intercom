@@ -4,6 +4,9 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+### Changed
+- A session without its own name is shown by its Herdr or Rex tab and short ID, such as `main (01a231a8)`, instead of `subagent-chat-…`. This covers send confirmations, incoming headers, pending asks and the session picker. An untitled, numbered tab shows its workspace instead. This is display only: address sessions by name or ID as before. Incoming headers need the sender to run this version too.
+
 ## [0.20.0] - 2026-12-21
 
 ### Highlights

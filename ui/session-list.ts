@@ -2,6 +2,7 @@ import type { Component } from "@earendil-works/pi-tui";
 import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import { locationText } from "./host-display.ts";
+import { sessionTab } from "../session-label.ts";
 import type { SessionInfo } from "../types.ts";
 
 export function middleTruncate(text: string, maxWidth: number): string {
@@ -35,7 +36,7 @@ export function shortSessionId(sessionId: string): string {
 }
 
 function sessionTitle(session: SessionInfo, options?: { self?: boolean; sameCwd?: boolean }): string {
-  const name = session.name || "Unnamed session";
+  const name = sessionTab(session) || session.name || "Unnamed session";
   const tags = [options?.self ? "self" : undefined, options?.sameCwd ? "same cwd" : undefined]
     .filter((tag): tag is string => Boolean(tag));
   const suffix = tags.length ? ` [${tags.join(", ")}]` : "";
