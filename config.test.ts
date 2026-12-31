@@ -226,7 +226,7 @@ test("loadConfig reads a top-level projectPlacement next to herdr.projectPlaceme
   }
 });
 
-test("loadConfig defaults toolExposure to direct and accepts deferred", async () => {
+test("loadConfig defaults toolExposure to direct and accepts codemode and deferred", async () => {
   const root = mkdtempSync(join(tmpdir(), "pi-intercom-config-"));
   try {
     mkdirSync(join(root, "intercom"), { recursive: true });
@@ -234,8 +234,10 @@ test("loadConfig defaults toolExposure to direct and accepts deferred", async ()
       assert.equal(loadConfig().toolExposure, "direct");
       writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ toolExposure: "deferred" }));
       assert.equal(loadConfig().toolExposure, "deferred");
+      writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ toolExposure: "codemode" }));
+      assert.equal(loadConfig().toolExposure, "codemode");
       writeFileSync(join(root, "intercom", "config.json"), JSON.stringify({ toolExposure: "lazy" }));
-      assert.throws(() => loadConfig(), /"toolExposure" must be "direct" or "deferred"/);
+      assert.throws(() => loadConfig(), /"toolExposure" must be "direct", "codemode" or "deferred"/);
     });
   } finally {
     rmSync(root, { recursive: true, force: true });

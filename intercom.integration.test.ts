@@ -3449,6 +3449,27 @@ test("obsolete toolVisibility config never hides or reveals the intercom tool", 
   });
 });
 
+test("an ask to a codemode-exposed session names the script call for replying", { concurrency: false }, async () => {
+  const { default: piIntercomExtension } = await import("./index.ts");
+
+  await withIntercomConfig({ toolExposure: "codemode" }, async () => {
+    const { planner, cleanup } = await setupClients();
+    const harness = createExtensionHarness("codemode-worker", { hasUI: true });
+    try {
+      piIntercomExtension(harness.pi as never);
+      await harness.emitLifecycle("session_start");
+      const worker = await waitForSessionByName(planner, "codemode-worker");
+      assert.equal((await planner.send(worker.id, { messageId: "codemode-ask", text: "Question?", expectsReply: true })).delivered, true);
+      await waitForCondition(() => harness.sentMessages.some((sent) => sent.message.content?.includes("Question?")), "injected ask");
+      const injected = harness.sentMessages.find((sent) => sent.message.content?.includes("Question?"))!;
+      assert.match(injected.message.content!, /To reply, use the intercom tool from a codemode script: tools\.intercom\(\{ action: "reply", message: "\.\.\." \}\)/);
+    } finally {
+      await harness.emitLifecycle("session_shutdown");
+      await cleanup();
+    }
+  });
+});
+
 test("contact supervisor tool renders reason and reply state", async () => {
   const { default: piIntercomExtension } = await import("./index.ts");
 
@@ -6362,6 +6383,61 @@ test("confirmSend decline blocks explicit cross-machine transport after fail-clo
   });
 });
 
+test("list-remote lists saved Herdr machines without SSH, then a machine's sessions over SSH", { concurrency: false }, async () => {
+  const { cleanup } = await setupClients();
+  const { default: piIntercomExtension } = await import("./index.ts");
+  const temp = mkdtempSync(path.join(repoDir, ".list-remote-"));
+  const sshLog = path.join(temp, "ssh-args");
+  const herdr = path.join(temp, "herdr");
+  writeFileSync(herdr, `#!/bin/sh\necho '${JSON.stringify([
+    { label: "workstation", target: "workstation.example", enabled: true },
+    { label: "old", target: "old.example", enabled: false },
+  ])}'\n`);
+  writeFileSync(path.join(temp, "ssh"), `#!/bin/sh\necho "$@" >> ${JSON.stringify(sshLog)}\necho '${JSON.stringify({ ok: true, sessions: [
+    { name: "reviewer", id: "01a27c37-9061-77cb-a014-259a636584f6", model: "m", status: "idle", cwd: "/srv" },
+    { name: "pi-intercom-cli", id: "cli-1", model: "pi-intercom-cli", status: "idle", cwd: "/" },
+  ] })}'\n`);
+  chmodSync(herdr, 0o755);
+  chmodSync(path.join(temp, "ssh"), 0o755);
+  const previousHerdrBin = process.env.HERDR_BIN_PATH;
+  const previousPath = process.env.PATH;
+  process.env.HERDR_BIN_PATH = herdr;
+  process.env.PATH = `${temp}${path.delimiter}${previousPath ?? ""}`;
+  const harness = createExtensionHarness("list-remote-worker");
+
+  try {
+    piIntercomExtension(harness.pi as never);
+    await harness.emitLifecycle("session_start");
+    const intercomTool = harness.tools.find((tool) => tool.name === "intercom")!;
+
+    const machines = await intercomTool.execute("list-remote-machines", { action: "list-remote" }, new AbortController().signal, undefined, harness.ctx);
+    assert.match(machines.content[0]?.text ?? "", /\*\*Saved Herdr machines:\*\*\n- workstation\n- old \(disabled\)/);
+    assert.equal(existsSync(sshLog), false);
+
+    const sessions = await intercomTool.execute("list-remote-sessions", { action: "list-remote", machine: "workstation" }, new AbortController().signal, undefined, harness.ctx);
+    const text = sessions.content[0]?.text ?? "";
+    assert.match(text, /\*\*Sessions on workstation:\*\*\n- 01a27c37-9061-77cb-a014-259a636584f6@workstation — reviewer · idle · \/srv\n/);
+    assert.match(text, /to: "<session-id>@workstation"/);
+    assert.doesNotMatch(text, /pi-intercom-cli/);
+    assert.deepEqual(sessions.details, {
+      machine: "workstation",
+      sessions: [{ name: "reviewer", sessionId: "01a27c37-9061-77cb-a014-259a636584f6", cwd: "/srv", status: "idle", address: "01a27c37-9061-77cb-a014-259a636584f6@workstation" }],
+    });
+    assert.equal(readFileSync(sshLog, "utf8").trim(), "-o BatchMode=yes -o ConnectTimeout=5 workstation.example pi-intercom list --json");
+
+    const disabled = await intercomTool.execute("list-remote-disabled", { action: "list-remote", machine: "old" }, new AbortController().signal, undefined, harness.ctx);
+    assert.equal(disabled.details?.error, true);
+    assert.match(disabled.content[0]?.text ?? "", /Failed to list remote sessions: Saved Herdr machine "old" is disabled/);
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    await cleanup();
+    if (previousHerdrBin === undefined) delete process.env.HERDR_BIN_PATH;
+    else process.env.HERDR_BIN_PATH = previousHerdrBin;
+    process.env.PATH = previousPath;
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 test("contact_supervisor progress_update stays unthreaded despite a pending ask; a later inferred send resolves it", { concurrency: false }, async () => {
   const { orchestrator, cleanup } = await setupClients();
 
@@ -6856,5 +6932,79 @@ test("registered inline renderer follows real CustomMessageComponent rebuild and
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
     });
+  }
+});
+
+test("an unnamed session is shown by its Herdr tab and short ID", { concurrency: false }, async () => {
+  const fixtureDir = mkdtempSync(path.join(tmpdir(), "pi-intercom-herdr-tab-name-"));
+  const fixtureBin = path.join(fixtureDir, "herdr-fixture");
+  writeFileSync(fixtureBin, `#!/usr/bin/env node
+console.log(JSON.stringify({ result: { snapshot: {
+  panes: [
+    { pane_id: "pane-a", tab_id: "tab-a", workspace_id: "ws-a" },
+    { pane_id: "pane-b", tab_id: "tab-b", workspace_id: "ws-b" },
+    { pane_id: "pane-c", tab_id: "tab-c", workspace_id: "ws-a" }
+  ],
+  tabs: [{ tab_id: "tab-a", workspace_id: "ws-a", label: "customer-tab" }, { tab_id: "tab-b", workspace_id: "ws-b", label: "1" }, { tab_id: "tab-c", workspace_id: "ws-a", label: "named-tab" }],
+  workspaces: [{ workspace_id: "ws-a", label: "hub" }, { workspace_id: "ws-b", label: "spark-lab" }]
+} } }));
+`);
+  const setup = await setupClientsWithHerdr(fixtureBin);
+  const unnamed = new IntercomClient();
+  const untitledTab = new IntercomClient();
+  const named = new IntercomClient();
+  const harness = createExtensionHarness("tab-caller", { sessionId: "tab-caller-session" });
+
+  try {
+    const registration = { cwd: repoDir, model: "test-model", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now() };
+    await unnamed.connect({ ...registration, name: "subagent-chat-aaaaaaaa", runtimeFallbackAlias: true, herdrPaneId: "pane-a" }, "aaaaaaaa-0000-7000-8000-000000000001");
+    await untitledTab.connect({ ...registration, name: "subagent-chat-bbbbbbbb", runtimeFallbackAlias: true, herdrPaneId: "pane-b" }, "bbbbbbbb-0000-7000-8000-000000000002");
+    await named.connect({ ...registration, name: "real-name", herdrPaneId: "pane-c" }, "cccccccc-0000-7000-8000-000000000003");
+    const { default: piIntercomExtension } = await import("./index.ts");
+    piIntercomExtension(harness.pi as never);
+    await harness.emitLifecycle("session_start");
+    const self = await waitForSessionByName(setup.planner, "tab-caller");
+    const intercomTool = harness.tools.find((tool) => tool.name === "intercom")!;
+    const run = async (params: Record<string, string>) => (await intercomTool.execute("tab-call", params, new AbortController().signal, undefined, harness.ctx)).content[0]?.text ?? "";
+
+    assert.equal(await run({ action: "send", to: "subagent-chat-aaaaaaaa", message: "x" }), "Message sent to customer-tab (aaaaaaaa)");
+    assert.equal(await run({ action: "send", to: "bbbbbbbb", message: "x" }), "Message sent to spark-lab (bbbbbbbb)");
+    // A session's own name wins over its tab.
+    assert.equal(await run({ action: "send", to: "cccccccc", message: "x" }), "Message sent to real-name");
+    // Display only: a tab is not an address.
+    assert.match(await run({ action: "send", to: "customer-tab", message: "x" }), /No connected session matches "customer-tab"/);
+
+    await unnamed.listSessions();
+    await unnamed.send(self.id, { text: "question", expectsReply: true });
+    await waitForCondition(() => harness.sentMessages.length === 1, "incoming ask");
+    assert.match(harness.sentMessages[0]!.message.content!, /^\*\*From customer-tab \(aaaaaaaa\)\*\* /);
+    assert.match(await run({ action: "pending" }), /- customer-tab \(aaaaaaaa\) · /);
+    assert.equal(await run({ action: "reply", message: "answer" }), "Reply sent to customer-tab (aaaaaaaa)");
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    for (const client of [unnamed, untitledTab, named]) await client.disconnect().catch(() => undefined);
+    await setup.cleanup();
+    rmSync(fixtureDir, { recursive: true, force: true });
+  }
+});
+
+test("the model sees a local sender's cwd, but not a relay process's", { concurrency: false }, async () => {
+  const { default: piIntercomExtension } = await import("./index.ts");
+  const { planner, cleanup } = await setupClients();
+  const harness = createExtensionHarness("header-receiver");
+  try {
+    piIntercomExtension(harness.pi as never);
+    await harness.emitLifecycle("session_start");
+    const receiver = await waitForSessionByName(planner, "header-receiver");
+    const origin = { name: "worker", sessionId: "origin-session", machine: "laptop" };
+    await planner.send(receiver.id, { text: "relayed", crossMachine: { type: "ssh-relay", version: 1, origin, trust: "ssh-asserted" } });
+    await planner.send(receiver.id, { text: "local" });
+    await waitForCondition(() => harness.sentMessages.length === 2, "both messages");
+    const [relayed, local] = harness.sentMessages.map((sent) => sent.message.content!.split("\n")[0]);
+    assert.equal(relayed, "**From worker@laptop · unverified cross-machine**");
+    assert.equal(local, `**From planner** (${repoDir})`);
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    await cleanup();
   }
 });

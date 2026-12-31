@@ -13,7 +13,7 @@ The `intercom` tool description lists each action's call shape. This skill adds 
 
 ## When the tool is not in your tool list
 
-With `toolExposure: "deferred"` in the intercom config, the tool is registered but not declared, so it takes no prompt space. Reach it from a codemode script instead, with the same arguments as the cheat sheet below:
+With `toolExposure: "codemode"` or `"deferred"` in the intercom config, the tool is registered but not declared, so it takes no prompt space. Reach it from a codemode script instead, with the same arguments as the cheat sheet below:
 
 ```js
 const calls = await tools.intercom({ action: "list" });
@@ -26,6 +26,7 @@ text(calls);
 
 ```text
 intercom({ action: "list-cwd", cwd?: "/repo" })   # peers in a directory (default: yours); "list" shows every peer
+intercom({ action: "list-remote", machine? })      # saved Herdr machines; with machine, the sessions there
 intercom({ action: "send", to, message })          # fire-and-forget, returns at once
 intercom({ action: "ask", to, message })           # waits for the reply
 intercom({ action: "pending" })                    # asks waiting on you: sender, message id, age, preview
@@ -35,7 +36,7 @@ intercom({ action: "reply", message, to? })        # answers an ask; `to` picks 
 ## Targeting
 
 - `to` plus `cwd` uses the directory as a guard.
-- `name@machine` or `<session-id>@machine` reaches a session on another machine: a saved Herdr machine, or any host `ssh machine` reaches without a prompt. Only `send` and `handover` work across machines: no `ask`, `replyTo`, attachments or `cwd`.
+- `name@machine` or `<session-id>@machine` reaches a session on another machine: a saved Herdr machine, or any host `ssh machine` reaches without a prompt. Get the target from `list-remote` with `machine` and send to the `<session-id>@machine` address it shows: a bare name can match a different Herdr agent there. Herdr pane titles are not session names. Only `send` and `handover` work across machines: no `ask`, `replyTo`, attachments or `cwd`.
 - Address sessions by name or id. Herdr pane and Rex block ids in `list` show location only.
 
 ## Asking and replying
@@ -50,6 +51,11 @@ intercom({ action: "reply", message, to? })        # answers an ask; `to` picks 
 ## Supervising pi-subagents
 
 A child started by `pi-subagents` reaches its supervisor through `contact_supervisor`. Its messages start with "Subagent needs a supervisor decision.", "Subagent requests a structured supervisor interview." or "Subagent progress update."
+
+The question reaches you through one of two channels, and each has its own reply tool. Answer with the one the message names:
+
+- **pi-subagents' own channel:** the message has a `Live guidance: subagent_steer(...)` line, and a question also has a `Reply with: subagent_reply(...)` line. Make that call, or find the question's ID in `subagent_status` and call `subagent_reply({ replyTo, message })`. To redirect the child, use `subagent_steer`, not Intercom `send`. Intercom `pending` and `reply` never see these messages.
+- **Intercom:** the message comes from the child's session and says "To reply, use the intercom tool". The rules below apply.
 
 - **Decision:** the child is blocked until you `reply`. To ask it something first, put the question in that `reply`; an `ask` to a child waiting on you is refused.
 - **Interview:** `reply` with the JSON the message asks for.

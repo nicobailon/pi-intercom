@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { DIRECT_SSH_OPTIONS, discoverRemoteAgent, type RemoteAgent, type SavedMachine } from "./cross-machine-discovery.ts";
+import { DIRECT_SSH_OPTIONS, discoverRemoteAgent, listKnownMachines, listRemoteSessions, type RemoteAgent, type RemoteSessionList, type SavedMachine } from "./cross-machine-discovery.ts";
 import type { CrossMachineEnvelope, CrossMachineOrigin } from "./cross-machine-envelope.ts";
 
 export const DELIVERY_TIMEOUT_MS = 15_000;
@@ -114,6 +114,27 @@ function relayOutputError(machine: SavedMachine, remoteCommand: string, result: 
   return relaySupportError(machine.label, detail ? `exit ${result.code}: ${detail}` : undefined);
 }
 
+function checkedRemoteCommand(deps: CrossMachineDeps): string {
+  const remoteCommand = deps.remoteCommand ?? "pi-intercom";
+  if (remoteCommand.trim().length === 0) throw new Error("Remote command must not be empty.");
+  // SSH interprets its remote command string, so control characters are not safe here.
+  if (/[\x00-\x1f\x7f]/.test(remoteCommand)) throw new Error("Remote command must not contain ASCII control characters.");
+  return remoteCommand;
+}
+
+export type RemoteListing = { machines: SavedMachine[] } | RemoteSessionList;
+
+/** Without a machine: the saved Herdr machines, contacting none. With one: the sessions a `name@machine` send there can reach. */
+export async function listRemote(machineLabel: string | undefined, deps: CrossMachineDeps = {}): Promise<RemoteListing> {
+  const discovery = {
+    run: deps.run ?? runCommand,
+    herdrBin: deps.herdrBin ?? process.env.HERDR_BIN_PATH ?? "herdr",
+    ...(deps.discoveryTimeoutMs === undefined ? {} : { discoveryTimeoutMs: deps.discoveryTimeoutMs }),
+  };
+  if (!machineLabel) return { machines: await listKnownMachines(discovery) };
+  return listRemoteSessions(machineLabel, { ...discovery, remoteCommand: checkedRemoteCommand(deps) });
+}
+
 export async function sendCrossMachine(
   target: string,
   text: string,
@@ -122,10 +143,7 @@ export async function sendCrossMachine(
 ): Promise<CrossMachineDelivery> {
   const run = deps.run ?? runCommand;
   const herdr = deps.herdrBin ?? process.env.HERDR_BIN_PATH ?? "herdr";
-  const remoteCommand = deps.remoteCommand ?? "pi-intercom";
-  if (remoteCommand.trim().length === 0) throw new Error("Remote command must not be empty.");
-  // SSH interprets its remote command string, so control characters are not safe here.
-  if (/[\x00-\x1f\x7f]/.test(remoteCommand)) throw new Error("Remote command must not contain ASCII control characters.");
+  const remoteCommand = checkedRemoteCommand(deps);
   const match = await discoverRemoteAgent(target, {
     run,
     herdrBin: herdr,

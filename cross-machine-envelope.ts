@@ -90,6 +90,9 @@ export function relaySenderName(origin: Pick<CrossMachineOrigin, "name" | "machi
   return `${origin.name}@${origin.machine}`;
 }
 
+/** Warns the model, and receivers too old to render the origin. */
+export const RELAY_TEXT_PREFIX = "[Unverified cross-machine origin]\n";
+
 export function relayMessage(envelope: CrossMachineEnvelope): string {
-  return `[Unverified cross-machine origin]\n${envelope.text}`;
+  return `${RELAY_TEXT_PREFIX}${envelope.text}`;
 }
