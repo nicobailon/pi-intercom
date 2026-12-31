@@ -136,6 +136,27 @@ test("parseCliArgs rejects invalid timeout values", () => {
   }
 });
 
+test("parseCliArgs enforces the maximum Node timer delay", () => {
+  const argv = ["ask", "--to", "worker", "--text", "status?", "--timeout-ms"];
+  assert.equal(parseCliArgs([...argv, "2147483647"]).timeoutMs, 2_147_483_647);
+  assert.throws(() => parseCliArgs([...argv, "2147483648"]), /invalid --timeout-ms/);
+});
+
+test("runCli rejects an overflowing ask timeout before connecting or sending", async () => {
+  const client = new FakeClient();
+  const out = new MemorySink();
+  const err = new MemorySink();
+  const code = await runCli(
+    ["ask", "--to", "worker", "--text", "status?", "--timeout-ms", "2147483648", "--json"],
+    { client, out, err },
+  );
+  assert.deepEqual(
+    { code, registrations: client.registrations.length, sends: client.sends.length },
+    { code: 1, registrations: 0, sends: 0 },
+  );
+  assert.match(JSON.parse(out.text()).error, /invalid --timeout-ms/);
+});
+
 test("parseCliArgs requires --to and --text for send/ask", () => {
   assert.throws(() => parseCliArgs(["send", "--text", "hi"]), /--to is required/);
   assert.throws(() => parseCliArgs(["send", "--to", "w"]), /--text is required/);

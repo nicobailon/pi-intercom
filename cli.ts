@@ -22,7 +22,7 @@
 
 import { pathToFileURL } from "node:url";
 import { IntercomClient } from "./broker/client.ts";
-import { loadConfig } from "./config.ts";
+import { loadConfig, MAX_TIMER_DELAY_MS } from "./config.ts";
 import {
   parseRelayEnvelope,
   relayMessage,
@@ -107,8 +107,8 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       opts.name = value;
     } else if (arg === "--timeout-ms") {
       const parsed = Number(value);
-      if (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(parsed) || parsed <= 0) {
-        throw new CliUsageError(`invalid --timeout-ms value: ${value}`);
+      if (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(parsed) || parsed <= 0 || parsed > MAX_TIMER_DELAY_MS) {
+        throw new CliUsageError(`invalid --timeout-ms value: ${value} (expected 1-${MAX_TIMER_DELAY_MS} milliseconds)`);
       }
       opts.timeoutMs = parsed;
     } else {
