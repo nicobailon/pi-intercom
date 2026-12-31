@@ -9,6 +9,7 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ### Changed
 - A session without its own name is shown by its Herdr or Rex tab and short ID, such as `main (01a231a8)`, instead of `subagent-chat-…`. This covers send confirmations, incoming headers, pending asks and the session picker. An untitled, numbered tab shows its workspace instead. This is display only: address sessions by name or ID as before. Incoming headers need the sender to run this version too. Thanks to [@fank](https://github.com/fank) for #258.
+- The bundled skill and README now say how to answer a subagent's question that comes through pi-subagents' own supervisor channel: with `subagent_reply` (its ID is in `subagent_status`), not Intercom's `pending` and `reply`, which never see it. The old guidance sent supervisors to the wrong queue. Thanks to [@dmg-egg](https://github.com/dmg-egg) for issue #253.
 
 ### Fixed
 - A message from another machine no longer shows the working directory of the SSH relay process as if it were the sender's. The message box also stops repeating the unverified-origin marker that its header already shows (the model still reads it). Thanks to [@fank](https://github.com/fank) for #257.
