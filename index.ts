@@ -38,6 +38,7 @@ import { openProjectPane, resolveTargetInCwd, waitForProjectSession, type Projec
 import { currentHost, hostNames } from "./hosts/index.ts";
 import { registrationHostFields } from "./broker/host-fields.ts";
 import { locationText } from "./ui/host-display.ts";
+import { senderTabLabel, sessionIdPrefixes, sessionTabLabel } from "./session-label.ts";
 import { relaySenderName } from "./cross-machine-envelope.ts";
 import { runCommand, sendCrossMachine } from "./cross-machine-transport.ts";
 import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
@@ -563,27 +564,6 @@ function duplicateSessionNames(sessions: SessionInfo[]): Set<string> {
       .filter((name, index, names) => names.indexOf(name) !== index)
   );
 }
-function sessionIdPrefixes(sessions: SessionInfo[]): Map<string, string> {
-  const prefixes = new Map<string, string>();
-  for (const session of sessions) {
-    let longestSharedPrefix = 0;
-    for (const other of sessions) {
-      if (other.id === session.id) {
-        continue;
-      }
-      let length = 0;
-      while (length < session.id.length && session.id[length] === other.id[length]) {
-        length += 1;
-      }
-      longestSharedPrefix = Math.max(longestSharedPrefix, length);
-    }
-    const minimumLength = Math.max(8, longestSharedPrefix + 1);
-    const groupBoundary = session.id.indexOf("-", minimumLength);
-    const length = groupBoundary === -1 ? minimumLength : groupBoundary;
-    prefixes.set(session.id, session.id.slice(0, length));
-  }
-  return prefixes;
-}
 function parseSubagentIntercomPayload(payload: unknown): { to: string; message: string; requestId?: string } | null {
   if (typeof payload !== "object" || payload === null) {
     return null;
@@ -664,12 +644,19 @@ function formatIntercomContactSnippet(sessionId: string, exposure: ToolExposure 
 }
 
 function formatSessionLabel(session: SessionInfo, duplicates: Set<string>, idPrefix = session.id.slice(0, 8)): string {
+  const tabLabel = sessionTabLabel(session, idPrefix);
+  if (tabLabel) {
+    return tabLabel;
+  }
   if (!session.name) {
     return session.id;
   }
   return duplicates.has(session.name.toLowerCase())
     ? `${session.name} (${idPrefix})`
     : session.name;
+}
+function askerLabel({ from, message }: { from: SessionInfo; message: Message }): string {
+  return senderTabLabel(from, message) || from.name || from.id;
 }
 function sessionDeliveryTarget(session: SessionInfo, sessions: SessionInfo[]): DeliveryTarget {
   return {
@@ -1407,7 +1394,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     replyTracker.queueTurnContext({ from: entry.from, message: injectedMessage, receivedAt: Date.now() });
     const senderDisplay = injectedMessage.crossMachine
       ? `${relaySenderName(injectedMessage.crossMachine.origin)} · unverified cross-machine`
-      : entry.from.name || entry.from.id.slice(0, 8);
+      : senderTabLabel(entry.from, entry.message) || entry.from.name || entry.from.id.slice(0, 8);
     const replyInstruction = replyCommand
       ? `\n\nTo reply, use the intercom tool${config.toolExposure === "deferred" ? " from a codemode script" : ""}: ${replyCommand}`
       : "";
@@ -2048,7 +2035,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       }
       const activeReplyMismatch = replyTo ? null : replyTracker.findActiveReplyTargetMismatch(sendTo);
       if (activeReplyMismatch) {
-        const senderLabel = activeReplyMismatch.from.name || activeReplyMismatch.from.id;
+        const senderLabel = askerLabel(activeReplyMismatch);
         return {
           content: [{ type: "text", text: `This turn is responding to an intercom ask from "${senderLabel}". Use ${intercomCallHint(config.toolExposure, `intercom({ action: "reply", message: "..." })`)} or set replyTo: "${activeReplyMismatch.message.id}". Refusing non-reply send to "${targetDisplay}" to avoid a misdirected reply.` }],
           details: { error: true, replyTo: activeReplyMismatch.message.id },
@@ -3122,6 +3109,8 @@ Usage:
                 details: { error: true },
               };
             }
+            // A reply needs no roster, but the client learns this session's current tab from one.
+            await connectedClient.listSessions({ timeoutMs: 2000 }).catch(() => undefined);
             const result = await connectedClient.send(target.from.id, {
               text: message,
               attachments: pinFileAttachments(attachments),
@@ -3133,20 +3122,20 @@ Usage:
                 dismissIncomingAsk(target.message.id);
               }
               return {
-                content: [{ type: "text", text: closedAsk ? closedAskText(target.from.name || target.from.id, undefined, config.toolExposure) : undeliveredText(target.from.name || target.from.id, result) }],
+                content: [{ type: "text", text: closedAsk ? closedAskText(askerLabel(target), undefined, config.toolExposure) : undeliveredText(askerLabel(target), result) }],
                 details: { ...deliveryDetails(result), ...(closedAsk ? { error: true } : {}) },
               };
             }
             dismissIncomingAsk(target.message.id);
             pi.appendEntry("intercom_sent", {
-              to: target.from.name || target.from.id,
+              to: askerLabel(target),
               message: { text: message, attachments, replyTo: target.message.id },
               messageId: result.id,
               timestamp: Date.now(),
             });
             return {
-              content: [{ type: "text", text: result.delivery === "queued" ? queuedText(target.from.name || target.from.id, "reply") : `Reply sent to ${target.from.name || target.from.id}${result.demoted ? `. ${LATE_REPLY_NOTE}` : ""}` }],
-              details: { ...deliveryDetails(result), replyTo: target.message.id, recipientLabel: target.from.name || target.from.id },
+              content: [{ type: "text", text: result.delivery === "queued" ? queuedText(askerLabel(target), "reply") : `Reply sent to ${askerLabel(target)}${result.demoted ? `. ${LATE_REPLY_NOTE}` : ""}` }],
+              details: { ...deliveryDetails(result), replyTo: target.message.id, recipientLabel: askerLabel(target) },
             };
           } catch (error) {
             return {
@@ -3169,7 +3158,7 @@ Usage:
           const lines = pendingAsks.map(({ from, message, receivedAt }) => {
             const preview = message.content.text.replace(/\s+/g, " ").slice(0, 80);
             const elapsedSeconds = Math.max(0, Math.floor((now - receivedAt) / 1000));
-            return `- ${from.name || from.id} · ${message.id} · ${elapsedSeconds}s ago · ${preview}`;
+            return `- ${askerLabel({ from, message })} · ${message.id} · ${elapsedSeconds}s ago · ${preview}`;
           });
           return {
             content: [{ type: "text", text: `**Pending asks:**\n${lines.join("\n")}` }],

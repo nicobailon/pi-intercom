@@ -350,6 +350,23 @@ test("cached rows follow resize and shared expansion", () => {
   }
 });
 
+test("the header shows an unnamed sender's tab, but a session's own name wins", () => {
+  const header = (sender: SessionInfo) => stripVTControlCharacters(
+    new InlineMessageComponent(sender, { ...message, senderTab: "ma\x1b[31min\n" }, theme as never).render(100)[0]!,
+  );
+  // Control characters in the reported tab are removed.
+  assert.match(header({ ...from, runtimeFallbackAlias: true }), /From: ma \[31min \(session-\) /);
+  assert.match(header(from), /From: sender \(/);
+});
+
+test("a tab header uses the sender's unique ID prefix only when it fits the sender's ID", () => {
+  const header = (senderIdPrefix: string) => new InlineMessageComponent(
+    { ...from, id: "01a2c713-034d-77cc", runtimeFallbackAlias: true }, { ...message, senderTab: "test", senderIdPrefix }, theme as never,
+  ).render(100)[0]!;
+  assert.match(header("01a2c713-034d"), /From: test \(01a2c713-034d\) /);
+  for (const bogus of ["ffffffff-034d", "01a2"]) assert.match(header(bogus), /From: test \(01a2c713\) /);
+});
+
 test("a cross-machine message shows neither the relay's cwd nor its origin marker", () => {
   const marked = { ...message, content: { text: "[Unverified cross-machine origin]\npayload" } };
   const origin = { name: "worker", sessionId: "origin", machine: "laptop" };

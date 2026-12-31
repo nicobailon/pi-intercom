@@ -2,6 +2,7 @@ import type { Component, TuiMouseEvent, TuiMouseEventResult } from "@earendil-wo
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { SessionInfo, Message } from "../types.ts";
+import { senderTabLabel } from "../session-label.ts";
 import { RELAY_TEXT_PREFIX, relaySenderName } from "../cross-machine-envelope.ts";
 
 export class InlineMessageComponent implements Component {
@@ -62,7 +63,7 @@ export class InlineMessageComponent implements Component {
     const remoteSender = this.message.crossMachine && relaySenderName(this.message.crossMachine.origin);
     const senderName = remoteSender
       ? `${remoteSender} · unverified cross-machine`
-      : this.from.name || this.from.id.slice(0, 8);
+      : senderTabLabel(this.from, this.message) || this.from.name || this.from.id.slice(0, 8);
     const replyLabel = remoteSender
       ? `To send a new message to ${remoteSender}:`
       : "To reply:";
