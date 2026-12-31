@@ -4,6 +4,9 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+### Fixed
+- A message from another machine no longer shows the working directory of the SSH relay process as if it were the sender's. The message box also stops repeating the unverified-origin marker that its header already shows (the model still reads it). Thanks to [@fank](https://github.com/fank) for #257.
+
 ## [0.20.0] - 2026-12-21
 
 ### Highlights

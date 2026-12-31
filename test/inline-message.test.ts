@@ -349,3 +349,16 @@ test("cached rows follow resize and shared expansion", () => {
     }
   }
 });
+
+test("a cross-machine message shows neither the relay's cwd nor its origin marker", () => {
+  const marked = { ...message, content: { text: "[Unverified cross-machine origin]\npayload" } };
+  const origin = { name: "worker", sessionId: "origin", machine: "laptop" };
+  for (const collapsed of [true, false]) {
+    const render = (value: Message) => new InlineMessageComponent(from, value, theme as never, undefined, undefined, collapsed).render(120).join("\n");
+    const relayed = render({ ...marked, crossMachine: { type: "ssh-relay", version: 1, origin, trust: "ssh-asserted" } });
+    assert.match(relayed, /From: worker@laptop · unverified cross-machine [\s\S]*payload/);
+    assert.doesNotMatch(relayed, /\[Unverified|\/tmp\/project/);
+    // A local message keeps its cwd, and its text is never altered.
+    assert.match(render(marked), /From: sender \(\/tmp\/project\)[\s\S]*\[Unverified cross-machine origin\]/);
+  }
+});
