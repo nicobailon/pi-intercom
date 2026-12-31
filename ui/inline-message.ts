@@ -2,7 +2,8 @@ import type { Component, TuiMouseEvent, TuiMouseEventResult } from "@earendil-wo
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { SessionInfo, Message } from "../types.ts";
-import { relaySenderName } from "../cross-machine-envelope.ts";
+import { senderTabLabel } from "../session-label.ts";
+import { RELAY_TEXT_PREFIX, relaySenderName } from "../cross-machine-envelope.ts";
 
 export class InlineMessageComponent implements Component {
   private from: SessionInfo;
@@ -52,11 +53,17 @@ export class InlineMessageComponent implements Component {
     return lines;
   }
 
+  private displayText(): string {
+    const text = this.bodyText || this.message.content.text;
+    // The header already says a cross-machine sender is unverified.
+    return this.message.crossMachine && text.startsWith(RELAY_TEXT_PREFIX) ? text.slice(RELAY_TEXT_PREFIX.length) : text;
+  }
+
   private renderLines(width: number, collapsed: boolean): string[] {
     const remoteSender = this.message.crossMachine && relaySenderName(this.message.crossMachine.origin);
     const senderName = remoteSender
       ? `${remoteSender} · unverified cross-machine`
-      : this.from.name || this.from.id.slice(0, 8);
+      : senderTabLabel(this.from, this.message) || this.from.name || this.from.id.slice(0, 8);
     const replyLabel = remoteSender
       ? `To send a new message to ${remoteSender}:`
       : "To reply:";
@@ -67,7 +74,8 @@ export class InlineMessageComponent implements Component {
     }
     const bodyWidth = Math.max(1, width - 2);
 
-    const header = ` From: ${senderName} (${this.from.cwd}) `;
+    // A relay's cwd is that of its SSH process, not of the session that sent the message.
+    const header = remoteSender ? ` From: ${senderName} ` : ` From: ${senderName} (${this.from.cwd}) `;
     const headerText = truncateToWidth(collapsed ? `${header} Ctrl+O expands ` : header, bodyWidth, "");
     const headerPadding = Math.max(0, bodyWidth - visibleWidth(headerText));
     lines.push(
@@ -83,7 +91,7 @@ export class InlineMessageComponent implements Component {
     };
 
     if (collapsed) {
-      this.collapsedPreview ??= (this.bodyText || this.message.content.text).replace(/\s+/g, " ").trim();
+      this.collapsedPreview ??= this.displayText().replace(/\s+/g, " ").trim();
       lines.push(frameLine(this.theme.fg("text", this.collapsedPreview)));
 
       const meta: string[] = [];
@@ -105,7 +113,7 @@ export class InlineMessageComponent implements Component {
     if (this.wrappedBody?.width !== bodyWidth) {
       this.wrappedBody = {
         width: bodyWidth,
-        lines: wrapTextWithAnsi(this.bodyText || this.message.content.text, bodyWidth),
+        lines: wrapTextWithAnsi(this.displayText(), bodyWidth),
       };
     }
     for (const line of this.wrappedBody.lines) {
