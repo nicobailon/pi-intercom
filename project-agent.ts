@@ -151,7 +151,6 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
       cleanup();
       resolveSleep();
     }, ms);
-    timer.unref?.();
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 }

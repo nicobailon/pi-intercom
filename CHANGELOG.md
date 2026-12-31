@@ -6,6 +6,14 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ### Added
 - `toolExposure: "codemode"` in `config.json` keeps the `intercom` tool out of the model's tool list, like `"deferred"`, and lists it in Pi's codemode prompt section as one short `intercom` namespace line, so a model finds it without searching; `api("intercom")` in a script shows how to call it. On Pi 0.99–1.8, or with a large enough `codemode.inlineBudget`, Pi also inlines the whole tool declaration there, so use `"deferred"` for the smallest prompt. Reply hints and errors name the script call `tools.intercom({...})`. `"direct"` and `"deferred"` are unchanged. Thanks to [@cai7199](https://github.com/cai7199) for #256.
+- `list-remote` shows which sessions you can message on another machine. Without `machine` it lists your saved Herdr machines and contacts none of them. With `machine`, it lists the intercom sessions there with name, status and working directory, each under the `<session-id>@machine` address a send resolves to exactly that session, using the same machine lookup and batch-mode SSH as a send. A name can also match a differently named Herdr agent there, or contain spaces a target can't carry, so the address, not the name, is what to send to. Before this, the only way to learn a valid name was a failed send. The CLI has it too: `pi-intercom list-remote [--machine <machine>] [--json]`, which needs no local broker. The `intercom` tool gains the `list-remote` action and a `machine` parameter, so the model's cached prompt is rebuilt once after updating. Thanks to [@fank](https://github.com/fank) for #254.
+
+### Changed
+- A session without its own name is shown by its Herdr or Rex tab and short ID, such as `main (01a231a8)`, instead of `subagent-chat-…`. This covers send confirmations, incoming headers, pending asks and the session picker. An untitled, numbered tab shows its workspace instead. This is display only: address sessions by name or ID as before. Incoming headers need the sender to run this version too. Thanks to [@fank](https://github.com/fank) for #258.
+- The bundled skill and README now say how to answer a subagent's question that comes through pi-subagents' own supervisor channel: with `subagent_reply` (its ID is in `subagent_status`), not Intercom's `pending` and `reply`, which never see it. The old guidance sent supervisors to the wrong queue. Thanks to [@dmg-egg](https://github.com/dmg-egg) for issue #253.
+
+### Fixed
+- A message from another machine no longer shows the working directory of the SSH relay process as if it were the sender's. The message box also stops repeating the unverified-origin marker that its header already shows (the model still reads it). Thanks to [@fank](https://github.com/fank) for #257.
 
 ## [0.20.0] - 2026-12-21
 

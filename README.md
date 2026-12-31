@@ -324,6 +324,8 @@ This workflow requires [`pi-subagents`](https://github.com/nicobailon/pi-subagen
 
 If any are missing, the session falls back to the regular `intercom` tool.
 
+When `pi-subagents` also sets `PI_SUBAGENT_SUPERVISOR_CHANNEL_DIR`, it supplies its own `contact_supervisor` over its own channel, and pi-intercom doesn't register one. Those questions are answered with pi-subagents' tools, not Intercom's (see [Answering the question](#answering-the-question)).
+
 ### Three Reasons
 
 | Reason | Behavior | Use When |
@@ -405,13 +407,20 @@ For `interview_request`, the supervisor message includes the structured question
 
 The supervisor can reply with plain JSON or a fenced `json` block. If the reply matches the `{ "responses": [...] }` shape and references valid question ids/options, the child tool result includes it in `details.structuredReply` while still showing the raw reply text.
 
+### Answering the question
+
+pi-subagents' own channel starts its questions with the same lines ("Subagent needs a supervisor decision." and so on), so check which tool the message names:
+
+- **pi-subagents' own channel:** the message has a `Live guidance: subagent_steer(...)` line, and a question also has a `Reply with: subagent_reply(...)` line. Make that call, or find the question's ID with `subagent_status` and call `subagent_reply({ replyTo, message })`. To redirect the child, use `subagent_steer`, not Intercom `send`. Intercom `pending` and `reply` don't see these messages.
+- **Intercom:** the message comes from the child's session, as shown above, with an `intercom` reply hint. Use `reply`, or `pending` and then `reply` with `to` when several children wait.
+
 ## Tool Reference
 
 ### intercom
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `action` | string | `"list"`, `"list-cwd"`, `"send"`, `"ask"`, `"handover"`, `"reply"`, `"pending"`, `"status"`, or `"cancel"` |
+| `action` | string | `"list"`, `"list-cwd"`, `"list-remote"`, `"send"`, `"ask"`, `"handover"`, `"reply"`, `"pending"`, `"status"`, or `"cancel"` |
 | `to` | string | Target session name or ID. Without `cwd`, send/ask resolve it globally. With `cwd`, send/ask require the target to be in that directory. Also disambiguates reply. |
 | `message` | string | Message text (for send/ask/reply), or the optional next task for `handover` |
 | `attachments` | array | Optional `file`, `snippet`, or `context` attachments |
@@ -422,6 +431,7 @@ The supervisor can reply with plain JSON or a fenced `json` block. If the reply 
 | `cwd` | string | Working directory filter for `list-cwd`. For send/ask, scopes target lookup to that directory; without `to`, selects the sole live peer there. |
 | `openProjectPaneIfMissing` | boolean | For `send`/`ask` with `cwd`, open a visible Herdr or Rex project pane and launch Pi when no matching live session exists |
 | `focus` | boolean | For `openProjectPaneIfMissing`, focus the new pane. Defaults to true |
+| `machine` | string | For `list-remote`, the saved Herdr machine or SSH host whose sessions to list. Omit it to list the saved Herdr machines |
 | `workspaceId`, `tabId` | string | For `list`, show only peers whose current workspace or tab (a Herdr workspace or tab, a Rex session or window) has this exact ID (the bracketed IDs `list` shows). Sessions with no current location are left out. |
 
 **Herdr TUI and Herdr app.** Project panes work under both. Under the Herdr TUI (`HERDR_PANE_ID` set; needs `herdr` 0.7.5+ on `PATH` or `HERDR_BIN`), pi-intercom splits the current pane to the right and runs Pi in it. Under the Herdr desktop app (`HC_TERMINAL_ID` set by herdr-core; needs `hc` and `herdr-app` on `PATH`), it starts Pi with `hc run --bg --keep --no-parent`, labeled with the caller's `herdr.space` and `herdr.tab` so the window shows it beside the caller, then focuses it with `herdr-app do pane.focus` unless `focus` is false. In the app, `projectPlacement` (see Configuration) can open it in a new tab or space instead. When a TUI runs inside an app terminal, the TUI wins. `PI_INTERCOM_PI_BIN` (or `PI_BIN`) overrides the `pi` command in both.
@@ -445,6 +455,8 @@ Only registered in sessions where `pi-subagents` supplied the required child bri
 **`progress_update`** — Sends a non-blocking update to the supervisor. Returns immediately after delivery. Use only for meaningful progress or unexpected discoveries that change the plan.
 
 ### intercom actions
+
+**`list-remote`** — Without `machine`, lists the saved Herdr machines and contacts none of them. With `machine`, lists the intercom sessions there that a send can reach, each with an address, its name, status, and working directory. The address is `<session-id>@<machine>`: a send resolves it to exactly that session, while a name can also match a differently named Herdr agent on that machine or contain spaces that a target can't carry. A session whose ID is not a full UUID (a custom `stableId`) gets no address, because a send would treat that ID as a name. It picks the machine the way a send does (an enabled saved Herdr machine, otherwise the name as an SSH host) and reads that machine's intercom roster with `<crossMachine.remoteCommand> list --json` over the same batch-mode SSH. A disabled, ambiguous, or malformed machine fails before SSH runs.
 
 **`list`** — Returns the current session plus other active intercom-connected sessions with name, short ID, working directory, model, live status, and its Herdr or Rex location. For Herdr-hosted sessions, the broker joins the process's stable Pi session identity against one fresh `herdr api snapshot` per list request and Herdr session (each session registers its `HERDR_SOCKET_PATH`, so peers in different named Herdr sessions all resolve) and returns readable workspace/tab labels together with their opaque IDs and the diagnostic pane ID. Sessions in a Herdr app terminal register their herdr-core terminal address instead; the broker resolves them against one `herdr-app ls` per list request, reporting the space as the workspace and the window's pane ID, or `unavailable` when the window is closed or does not show the terminal. Workspace and tab are not registration-time values and are not cached, so moving a pane is reflected by the next list. A hosted session's `hostLocation` has its pane `kind` and `status` `current` or `unavailable`; unavailable results include a reason such as `pane_missing`, `herdr_unavailable`, or `rex_unavailable` rather than inviting inference from cwd or session name. A host command failure does not prevent the rest of the roster from being returned. When no connected session is hosted, `list` runs no host command and preserves the ordinary roster shape and rendering without location lines. `herdrPaneId`, `herdrTerminalId`, and `herdrLocation` are the older Herdr-only fields, still sent for older clients; `herdrPaneId` is the launch alias and may be stale after a move, so read the current pane ID from `hostLocation.paneId`. Pane IDs are diagnostic metadata, not intercom addressing handles. Status is derived automatically from Pi lifecycle events: `idle`, `thinking`, or `tool:<name>`.
 
@@ -632,9 +644,13 @@ pi-intercom ask --to planner --text "which API version?" --timeout-ms 180000
 
 # JSON output for scripts
 pi-intercom list --json
+
+# saved Herdr machines, then the sessions a name@machine send can reach on one
+pi-intercom list-remote
+pi-intercom list-remote --machine workstation --json
 ```
 
-Flags: `--to <name|session-id>`, `--text`, `--name <session-name>` (roster name, default `pi-intercom-cli`), `--timeout-ms` (ask only, default 120000), `--no-wake` (send to a local session only), `--json`. Exit codes: `0` success, `1` usage/connection/delivery failure, `2` ask timeout. With `--json`, every command prints one object with an `ok` field: `list` returns `{ ok: true, sessions: [...] }`, and failures return `ok: false` with `error` (plus `reason: "timeout"` on timeout).
+Flags: `--to <name|session-id>`, `--text`, `--machine` (list-remote only), `--name <session-name>` (roster name, default `pi-intercom-cli`), `--timeout-ms` (ask only, default 120000), `--no-wake` (send to a local session only), `--json`. Exit codes: `0` success, `1` usage/connection/delivery failure, `2` ask timeout. With `--json`, every command prints one object with an `ok` field: `list` returns `{ ok: true, sessions: [...] }`, and failures return `ok: false` with `error` (plus `reason: "timeout"` on timeout).
 
 ### Cross-machine coordination over ssh
 
@@ -644,7 +660,7 @@ Because the CLI runs *on the machine that owns the broker*, you can bridge sessi
 ssh remote-host 'pi-intercom ask --to worker --text "done with the migration?"'
 ```
 
-For native cross-machine `send`, address the session as `reviewer@workstation` (or a full session UUID followed by `@workstation`). pi-intercom finds the session on that machine and relays the message through SSH while every broker remains local-only. Herdr is optional. If `workstation` is an enabled saved Herdr machine, its Herdr agent list is checked first and its saved SSH target is used. Otherwise, or if the Herdr TUI is not installed, `workstation` is used as an SSH host name (`~/.ssh/config` aliases work). Herdr app machines (`hc machine ls`) are not consulted. Sessions that Herdr does not list are found by running `<crossMachine.remoteCommand> list --json` (default `pi-intercom list --json`) on the machine. Those SSH connections run in batch mode, so they need key or agent authentication and a known host key; a password or host-key prompt fails instead of waiting. Ordinary local targets never fall back to remote discovery, and disabled Herdr machines and malformed addresses fail closed.
+For native cross-machine `send`, address the session as `reviewer@workstation` (or a full session UUID followed by `@workstation`). `list-remote` with `machine: "workstation"` (or `pi-intercom list-remote --machine workstation`) shows the `<session-id>@workstation` address of each session there. pi-intercom finds the session on that machine and relays the message through SSH while every broker remains local-only. Herdr is optional. If `workstation` is an enabled saved Herdr machine, its Herdr agent list is checked first and its saved SSH target is used. Otherwise, or if the Herdr TUI is not installed, `workstation` is used as an SSH host name (`~/.ssh/config` aliases work). Herdr app machines (`hc machine ls`) are not consulted. Sessions that Herdr does not list are found by running `<crossMachine.remoteCommand> list --json` (default `pi-intercom list --json`) on the machine. Those SSH connections run in batch mode, so they need key or agent authentication and a known host key; a password or host-key prompt fails instead of waiting. Ordinary local targets never fall back to remote discovery, and disabled Herdr machines and malformed addresses fail closed.
 
 The relay carries structured SSH-asserted origin metadata. Incoming headers render `From worker@laptop · unverified cross-machine` and provide a new-message `send` hint to that address. This identity is not cryptographically verified: anyone with SSH access that can invoke the relay can claim it. Cross-machine `ask`, `replyTo`, attachments, supersede, retry, `noWake`, cwd/project-pane routing, and lifecycle actions are not supported in v1.
 
