@@ -2023,7 +2023,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
             crossMachine: true,
           });
           return {
-            content: [{ type: "text", text: `Message sent to ${remoteTarget}` }],
+            content: [{ type: "text", text: `Message sent to ${remoteTarget} over SSH (origin identity is SSH-asserted)` }],
             details: { delivered: true, crossMachine: true, machine: remote.machine.label, target: remote.agent.name, trust: "ssh-asserted" },
           };
         } catch (remoteError) {
