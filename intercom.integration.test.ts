@@ -427,7 +427,7 @@ test("opt-in TCP broker requires endpoint state and evicts silent clients", { co
     assert.deepEqual(registerMessages, [{
       type: "registered",
       sessionId: "authorized-tcp-client",
-      features: ["extension-bus-v1", "exact-send-v1"],
+      features: ["extension-bus-v1", "exact-send-v1", "strict-send-v1"],
     }]);
 
     // TCP retains #164's half-open-peer cleanup, unlike local pipes/Unix sockets.
@@ -2926,6 +2926,74 @@ test("extension outbox rejects duplicate request ids without duplicate delivery"
     assert.equal(deliveredMessages.filter((message) => message.id === "outbox-duplicate-1").length, 1);
   } finally {
     await harness.emitLifecycle("session_shutdown");
+    await cleanup();
+  }
+});
+
+test("extension outbox with targetEpoch reaches only that registration of the session", { concurrency: false }, async () => {
+  const { planner, orchestrator, cleanup } = await setupClients();
+  const { default: piIntercomExtension } = await import("./index.ts");
+  const harness = createExtensionHarness("outbox-exact-worker");
+  const results: IntercomOutboxResultV1[] = [];
+  const plannerMessages: Message[] = [];
+  let rebound: InstanceType<typeof IntercomClient> | undefined;
+  let back: InstanceType<typeof IntercomClient> | undefined;
+  const request = (requestId: string, to: string, targetEpoch: unknown) => ({
+    version: 1, requestId, extensionId: "example-extension", extensionName: "Example Extension", to, targetEpoch, message: `${requestId} text`,
+  });
+  const registration = { name: "planner", cwd: repoDir, model: "test-model", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now() };
+  const resultFor = async (requestId: string) => {
+    await waitForCondition(() => results.some((result) => result.requestId === requestId), `outbox result ${requestId}`);
+    return results.find((result) => result.requestId === requestId)!;
+  };
+
+  try {
+    planner.on("message", (_from: SessionInfo, message: Message) => plannerMessages.push(message));
+    harness.pi.events.on(INTERCOM_OUTBOX_RESULT_EVENT, (payload) => results.push(payload as IntercomOutboxResultV1));
+    piIntercomExtension(harness.pi as never);
+    await harness.emitLifecycle("session_start");
+    const plannerId = planner.sessionId!;
+    const epoch = (await orchestrator.listSessions()).find((session) => session.id === plannerId)?.endpointEpoch;
+    assert.ok(epoch);
+
+    harness.pi.events.emit(INTERCOM_OUTBOX_REQUEST_EVENT, request("exact-invalid", plannerId, ""));
+    harness.pi.events.emit(INTERCOM_OUTBOX_REQUEST_EVENT, request("exact-by-name", "planner", epoch));
+    harness.pi.events.emit(INTERCOM_OUTBOX_REQUEST_EVENT, request("exact-sent", plannerId, epoch));
+    const invalid = await resultFor("exact-invalid");
+    const byName = await resultFor("exact-by-name");
+    const sent = await resultFor("exact-sent");
+    assert.deepEqual([invalid.status, invalid.code], ["rejected", "invalid_request"]);
+    // An epoch makes `to` an ID only: the name that ordinarily resolves to the planner does not.
+    assert.deepEqual([byName.status, byName.code], ["blocked", "target_not_found"]);
+    assert.deepEqual([sent.status, sent.messageId], ["sent", "exact-sent"]);
+    await planner.listSessions();
+    assert.deepEqual(plannerMessages.map((message) => message.id), ["exact-sent"]);
+
+    // The planner registers again under its ID: the old epoch names a registration that no longer exists.
+    await planner.disconnect();
+    rebound = new IntercomClient();
+    const reboundMessages: Message[] = [];
+    rebound.on("message", (_from: SessionInfo, message: Message) => reboundMessages.push(message));
+    await rebound.connect(registration, plannerId);
+    harness.pi.events.emit(INTERCOM_OUTBOX_REQUEST_EVENT, request("exact-rebound", plannerId, epoch));
+    const reboundResult = await resultFor("exact-rebound");
+    assert.deepEqual([reboundResult.status, reboundResult.code], ["blocked", "target_rebound"]);
+
+    // Gone: the request is refused, and nothing waits in a mailbox for the ID's next registration.
+    await rebound.disconnect();
+    harness.pi.events.emit(INTERCOM_OUTBOX_REQUEST_EVENT, request("exact-gone", plannerId, epoch));
+    const goneResult = await resultFor("exact-gone");
+    assert.deepEqual([goneResult.status, goneResult.code], ["blocked", "target_not_found"]);
+    back = new IntercomClient();
+    const backMessages: Message[] = [];
+    back.on("message", (_from: SessionInfo, message: Message) => backMessages.push(message));
+    await back.connect(registration, plannerId);
+    await back.listSessions();
+    assert.deepEqual([...reboundMessages, ...backMessages], []);
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    await rebound?.disconnect().catch(() => undefined);
+    await back?.disconnect().catch(() => undefined);
     await cleanup();
   }
 });

@@ -191,10 +191,14 @@ export function isMessage(value: unknown): value is Message {
     || (Array.isArray(value.content.attachments) && value.content.attachments.every(isAttachment));
 }
 
-/** Canonical authored-message identity used by the broker's replay guard. */
-export function messageDeliveryFingerprint(message: Message, targetId: string): string {
+/**
+ * Canonical authored-message identity used by the broker's replay guard. A strict send also carries the endpoint
+ * epoch it named, so its message id is never answered from the record of a loose send or of another registration.
+ */
+export function messageDeliveryFingerprint(message: Message, targetId: string, strictEpoch?: string): string {
   return JSON.stringify({
     targetId,
+    strictEpoch,
     text: message.content.text,
     attachments: message.content.attachments,
     replyTo: message.replyTo,

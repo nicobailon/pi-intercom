@@ -18,7 +18,7 @@ import {
 } from "./paths.ts";
 import { getAskTimeoutMs } from "../config.ts";
 import { sameCwd } from "../cwd.ts";
-import { EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, SESSION_HELD_ERROR_CODE } from "../types.ts";
+import { EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, SESSION_HELD_ERROR_CODE, STRICT_SEND_FEATURE } from "../types.ts";
 import type { DeliveryState, SessionInfo, Message, BrokerMessage, ExtensionCapability, MessageControl, MessageReceiptStatus } from "../types.ts";
 import { ExtensionStateManager } from "./extension-state.ts";
 import { assertNoLiveBroker } from "./runtime-claim.ts";
@@ -650,7 +650,7 @@ class IntercomBroker {
         writeMessage(socket, {
           type: "registered",
           sessionId: id,
-          features: [EXTENSION_BUS_FEATURE, EXACT_SEND_FEATURE],
+          features: [EXTENSION_BUS_FEATURE, EXACT_SEND_FEATURE, STRICT_SEND_FEATURE],
         });
         this.broadcast({ type: "session_joined", session: info }, key, scopeId);
 
@@ -792,15 +792,25 @@ class IntercomBroker {
           this.writeDeliveryFailure(socket, message.id, "Exact target requires an id and endpoint epoch", "E_INVALID_TARGET");
           break;
         }
+        // A strict send is for one connected endpoint: its address is that endpoint's ID, and it is never
+        // resolved by name or ID prefix, queued for a disconnected session or handed to another one. Its
+        // failures are final (the sender named one registration, so there is nothing to retry against), and its
+        // replay record is its own: a message id used by a loose send or for another epoch is refused as reused.
+        const strict = clientMessage.strict === true;
+        if ((clientMessage.strict !== undefined && typeof clientMessage.strict !== "boolean") || (strict && clientMessage.targetId !== clientMessage.to)) {
+          this.writeDeliveryFailure(socket, message.id, "Strict send requires the target id as its address and an endpoint epoch", "E_INVALID_TARGET");
+          break;
+        }
         // An exact ID of a disconnected session wins over a live name or ID
         // prefix, including a live session the client pinned: the client cannot
-        // see disconnected sessions.
+        // see disconnected sessions. A strict send fails instead.
         const disconnectedTargets = this.findDisconnectedSessions(clientMessage.to, fromSession.scopeId);
-        const disconnectedExact = disconnectedTargets.some((session) => session.info.id === clientMessage.to);
+        const disconnectedExact = !strict && disconnectedTargets.some((session) => session.info.id === clientMessage.to);
+        let strictDelivery: { target: ConnectedSession; fingerprint: string } | undefined;
         if (hasTargetId && hasTargetEpoch && !disconnectedExact) {
           const targetId = clientMessage.targetId as string;
           const targetEpoch = clientMessage.targetEpoch as string;
-          const fingerprint = messageDeliveryFingerprint(message, targetId);
+          const fingerprint = messageDeliveryFingerprint(message, targetId, strict ? targetEpoch : undefined);
           if (this.replayOrReject(socket, currentKey, message.id, fingerprint)) {
             break;
           }
@@ -811,17 +821,18 @@ class IntercomBroker {
             break;
           }
           if (exactTarget.info.endpointEpoch !== targetEpoch) {
-            this.recordDelivery(currentKey, message.id, fingerprint, "failed", "Target endpoint changed before delivery", "E_TARGET_REBOUND", true);
-            this.writeDeliveryFailure(socket, message.id, "Target endpoint changed before delivery", "E_TARGET_REBOUND", true);
+            this.recordDelivery(currentKey, message.id, fingerprint, "failed", "Target endpoint changed before delivery", "E_TARGET_REBOUND", !strict);
+            this.writeDeliveryFailure(socket, message.id, "Target endpoint changed before delivery", "E_TARGET_REBOUND", !strict);
             break;
           }
           clientMessage.to = targetId;
+          if (strict) strictDelivery = { target: exactTarget, fingerprint };
         }
 
-        const targets = disconnectedExact ? [] : this.findSessions(clientMessage.to, fromSession.scopeId);
+        const targets = disconnectedExact ? [] : strictDelivery ? [strictDelivery.target] : this.findSessions(clientMessage.to, fromSession.scopeId);
         if (targets.length === 1) {
           const target = targets[0];
-          const fingerprint = messageDeliveryFingerprint(message, target.info.id);
+          const fingerprint = strictDelivery?.fingerprint ?? messageDeliveryFingerprint(message, target.info.id);
           if (this.replayOrReject(socket, currentKey, message.id, fingerprint)) {
             break;
           }

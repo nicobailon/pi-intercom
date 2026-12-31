@@ -30,6 +30,7 @@ export type IntercomOutboxResultCode =
   | "duplicate_request"
   | "target_not_found"
   | "target_ambiguous"
+  | "target_rebound"
   | "self_target"
   | "delivery_failed";
 
@@ -39,6 +40,12 @@ export interface IntercomOutboxRequestV1 {
   extensionId: string;
   extensionName: string;
   to: string;
+  /**
+   * The `endpointEpoch` of the target's registration, from `listSessions()`. When set, `to` must be that session's
+   * full ID: the message goes to that one registration or fails with `target_not_found` (gone) or `target_rebound`
+   * (registered again). It is never resolved by name or prefix, held in a mailbox, or handed to another session.
+   */
+  targetEpoch?: string;
   message: string;
 }
 

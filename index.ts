@@ -618,6 +618,10 @@ function parseOutboxRequestPayload(payload: unknown): { ok: true; request: Inter
   if (typeof record.message !== "string" || !record.message.trim()) {
     return { ok: false, requestId, extensionId, extensionName, detail: "message is required" };
   }
+  const targetEpoch = record.targetEpoch;
+  if (targetEpoch !== undefined && (typeof targetEpoch !== "string" || !targetEpoch.trim())) {
+    return { ok: false, requestId, extensionId, extensionName, detail: "targetEpoch must be a non-empty string" };
+  }
   return {
     ok: true,
     request: {
@@ -626,6 +630,7 @@ function parseOutboxRequestPayload(payload: unknown): { ok: true; request: Inter
       extensionId,
       extensionName,
       to: record.to.trim(),
+      ...(typeof targetEpoch === "string" ? { targetEpoch } : {}),
       message: record.message,
     },
   };
@@ -1227,11 +1232,11 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       }
     }
   }
-  function resolveOutboxTarget(sessions: SessionInfo[], currentId: string, to: string): { ok: true; target: OutboxTarget } | { ok: false; code: "target_not_found" | "target_ambiguous" | "self_target"; detail: string } {
+  function resolveOutboxTarget(sessions: SessionInfo[], currentId: string, to: string, idOnly: boolean): { ok: true; target: OutboxTarget } | { ok: false; code: "target_not_found" | "target_ambiguous" | "self_target"; detail: string } {
     const byId = sessions.find((session) => session.id === to);
     const lowerName = to.toLowerCase();
-    const byName = byId ? [] : sessions.filter((session) => session.name?.toLowerCase() === lowerName);
-    const byPrefix = byId || byName.length > 0 ? [] : sessions.filter((session) => session.id.startsWith(to));
+    const byName = byId || idOnly ? [] : sessions.filter((session) => session.name?.toLowerCase() === lowerName);
+    const byPrefix = byId || idOnly || byName.length > 0 ? [] : sessions.filter((session) => session.id.startsWith(to));
     const matches = byId ? [byId] : byName.length > 0 ? byName : byPrefix;
     if (matches.length === 0) {
       return { ok: false, code: "target_not_found", detail: `Session "${to}" is not currently connected.` };
@@ -1307,7 +1312,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
           settleOutboxRequest(request.requestId, "failed", { code: "session_unavailable", detail: "Current session is not registered with intercom" });
           return;
         }
-        const resolved = resolveOutboxTarget(sessions, currentClientSessionId, request.to);
+        const resolved = resolveOutboxTarget(sessions, currentClientSessionId, request.to, request.targetEpoch !== undefined);
         if (resolved.ok === false) {
           settleOutboxRequest(request.requestId, "blocked", { code: resolved.code, detail: resolved.detail });
           return;
@@ -1348,18 +1353,33 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
           settleOutboxRequest(request.requestId, "failed", { code: "session_ended", detail: "Session ended before delivery" });
           return;
         }
-        const result = await activeClient.send(target.id, {
+        const sendOptions = {
           messageId: request.requestId,
           text: request.message,
           provenance: {
-            type: "extension_outbox",
+            type: "extension_outbox" as const,
             extensionId: request.extensionId,
             extensionName: request.extensionName,
             requestId: request.requestId,
           },
-        });
+        };
+        const result = request.targetEpoch === undefined
+          ? await activeClient.send(target.id, sendOptions)
+          : await activeClient.sendExact({ id: target.id, epoch: request.targetEpoch }, sendOptions);
         if (!getLiveContext(liveContext, outboxGeneration)) {
           settleOutboxRequest(request.requestId, "failed", { code: "session_ended", detail: "Session ended during delivery" });
+          return;
+        }
+        if (!result.delivered && request.targetEpoch !== undefined && (result.code === "E_TARGET_NOT_FOUND" || result.code === "E_TARGET_REBOUND")) {
+          settleOutboxRequest(request.requestId, "blocked", {
+            code: result.code === "E_TARGET_NOT_FOUND" ? "target_not_found" : "target_rebound",
+            messageId: result.id,
+            detail: result.reason ?? "The target registration is no longer connected",
+          });
+          return;
+        }
+        if (!result.delivered && result.code === "E_STRICT_UNSUPPORTED") {
+          settleOutboxRequest(request.requestId, "failed", { code: "delivery_failed", messageId: result.id, detail: "The running intercom broker is older than this pi-intercom and cannot deliver to an exact registration (targetEpoch)" });
           return;
         }
         if (!result.delivered) {
