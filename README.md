@@ -324,6 +324,8 @@ This workflow requires [`pi-subagents`](https://github.com/nicobailon/pi-subagen
 
 If any are missing, the session falls back to the regular `intercom` tool.
 
+When `pi-subagents` also sets `PI_SUBAGENT_SUPERVISOR_CHANNEL_DIR`, it supplies its own `contact_supervisor` over its own channel, and pi-intercom doesn't register one. Those questions are answered with pi-subagents' tools, not Intercom's (see [Answering the question](#answering-the-question)).
+
 ### Three Reasons
 
 | Reason | Behavior | Use When |
@@ -404,6 +406,13 @@ For `interview_request`, the supervisor message includes the structured question
 ```
 
 The supervisor can reply with plain JSON or a fenced `json` block. If the reply matches the `{ "responses": [...] }` shape and references valid question ids/options, the child tool result includes it in `details.structuredReply` while still showing the raw reply text.
+
+### Answering the question
+
+pi-subagents' own channel starts its questions with the same lines ("Subagent needs a supervisor decision." and so on), so check which tool the message names:
+
+- **pi-subagents' own channel:** the message ends with `Reply with: subagent_reply(...)`. Make that call, or find the question's ID with `subagent_status` and call `subagent_reply({ replyTo, message })`. Intercom `pending` and `reply` don't see these questions.
+- **Intercom:** the message comes from the child's session, as shown above, with an `intercom` reply hint. Use `reply`, or `pending` and then `reply` with `to` when several children wait.
 
 ## Tool Reference
 

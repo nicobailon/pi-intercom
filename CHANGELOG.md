@@ -4,6 +4,9 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+### Changed
+- The bundled skill and README now say how to answer a subagent's question that comes through pi-subagents' own supervisor channel: with `subagent_reply` (its ID is in `subagent_status`), not Intercom's `pending` and `reply`, which never see it. The old guidance sent supervisors to the wrong queue. Thanks to [@dmg-egg](https://github.com/dmg-egg) for issue #253.
+
 ## [0.20.0] - 2026-12-21
 
 ### Highlights
