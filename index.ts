@@ -41,7 +41,7 @@ import { locationText } from "./ui/host-display.ts";
 import { senderTabLabel, sessionIdPrefixes, sessionTabLabel } from "./session-label.ts";
 import { relaySenderName } from "./cross-machine-envelope.ts";
 import { listRemote, runCommand, sendCrossMachine, type RemoteListing } from "./cross-machine-transport.ts";
-import { listMachineAgents, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
+import { listRemoteSessions, listSavedMachines, parseCrossMachineTarget } from "./cross-machine-discovery.ts";
 import { formatHandoverMessage, generateHandoverBody, readGitState } from "./handover.ts";
 import { isIdleWakePending, releaseIdleWake, reserveIdleWake } from "./idle-wake.ts";
 import { attachmentFreshnessTag, pinFileAttachments } from "./attachment-freshness.ts";
@@ -260,10 +260,10 @@ function remoteListingText(listing: RemoteListing, exposure: ToolExposure): stri
   if (listing.sessions.length === 0) return `No intercom sessions are connected on ${label}.`;
   const rows = listing.sessions.map((session) => {
     const details = [session.status, session.cwd].filter(Boolean).join(" · ");
-    const address = session.address ?? `no address (session ID "${session.sessionId}" is not a UUID)`;
+    const address = session.address ?? `no address (session ID "${session.sessionId}" has "@" or spaces)`;
     return `- ${address} — ${session.name}${details ? ` · ${details}` : ""}`;
   });
-  return `**Sessions on ${label}:**\n${rows.join("\n")}\n\nSend to a listed address: ${intercomCallHint(exposure, `intercom({ action: "send", to: "<session-id>@${label}", message: "..." })`)}. The address always reaches that session; a name can also match a different Herdr agent.`;
+  return `**Sessions on ${label}:**\n${rows.join("\n")}\n\nSend to a listed address: ${intercomCallHint(exposure, `intercom({ action: "send", to: "<session-id>@${label}", message: "..." })`)}. The address always reaches that session, even when another has its name.`;
 }
 
 function closedAskText(target: string, address = target, exposure: ToolExposure = "direct"): string {
@@ -3486,10 +3486,10 @@ Usage:
     }
     if (!getLiveContext(ctx, generation)) return;
 
-    const discoveryDeps = { run: runCommand, herdrBin: process.env.HERDR_BIN_PATH ?? "herdr" };
+    const discoveryDeps = { remoteCommand: config.crossMachine.remoteCommand, run: runCommand, herdrBin: process.env.HERDR_BIN_PATH ?? "herdr" };
     const lister: RemoteSessionLister = {
       listMachines: () => listSavedMachines(discoveryDeps),
-      listAgents: (machine) => listMachineAgents(machine, discoveryDeps),
+      listAgents: async (machine) => (await listRemoteSessions(machine.label, discoveryDeps)).sessions,
     };
     const picked = await ctx.ui.custom<HandoverPickerResult | undefined>(
       (tui, theme, keybindings, done) => new HandoverPicker(tui, theme, keybindings, { currentSession, sessions, lister, preselectSessionId }, done),

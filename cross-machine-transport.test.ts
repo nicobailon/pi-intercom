@@ -10,17 +10,12 @@ import {
 
 const fakeSessionId = "00000000-0000-4000-8000-000000000001";
 const machines = JSON.stringify([{ label: "workstation", target: "workstation.example", enabled: true }]);
-const agents = JSON.stringify({ id: "cli:agent:list", result: { agents: [{
-  agent: "pi",
-  name: "reviewer",
-  agent_session: { agent: "pi", kind: "path", source: "herdr:pi", value: `/home/user/.pi/agent/sessions/session_${fakeSessionId}.jsonl` },
-}] } });
 const origin = { name: "worker", sessionId: fakeSessionId, machine: "laptop" };
-const intercomList = JSON.stringify({ ok: true, sessions: [{ name: "host", id: fakeSessionId, model: "m", cwd: "/" }] });
+const intercomList = JSON.stringify({ ok: true, sessions: [{ name: "reviewer", id: fakeSessionId, model: "m", cwd: "/" }] });
 
 function discoveryResult(command: string, args: string[]) {
   if (args[0] === "machine") return { code: 0, stdout: machines, stderr: "" };
-  if (command === "herdr") return { code: 0, stdout: agents, stderr: "" };
+  if (command === "ssh" && args.at(-1)?.endsWith(" list --json")) return { code: 0, stdout: intercomList, stderr: "" };
   return undefined;
 }
 
@@ -35,10 +30,7 @@ test("discovers only the selected machine and relays hostile message text only o
         { label: "disabled", target: "disabled.example", enabled: false },
       ]), stderr: "" };
     }
-    if (command === "herdr") {
-      return args[1] === "workstation" ? { code: 0, stdout: agents, stderr: "" } : { code: 0, stdout: JSON.stringify({ result: { agents: [] } }), stderr: "" };
-    }
-    return { code: 0, stdout: '{"ok":true}', stderr: "" };
+    return discoveryResult(command, args) ?? { code: 0, stdout: '{"ok":true}', stderr: "" };
   };
   const hostileText = 'hello; $(touch /tmp/nope)\n"quoted" && exit 9';
   const result = await sendCrossMachine("reviewer@workstation", hostileText, origin, {
@@ -50,7 +42,7 @@ test("discovers only the selected machine and relays hostile message text only o
   assert.equal(calls.some((call) => call.args.includes("disabled")), false);
   const ssh = calls.at(-1)!;
   assert.equal(ssh.command, "ssh");
-  // Found through Herdr, yet the relay is a direct ssh call: a prompt would take over Pi's terminal.
+  assert.deepEqual(calls.map((call) => call.command), ["herdr", "ssh", "ssh"]);
   assert.deepEqual(ssh.args, ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "workstation.example", "/opt/pi tools/pi-intercom --profile trusted relay --envelope-stdin --json"]);
   assert.equal(ssh.args.some((arg) => arg.includes(hostileText)), false);
   assert.equal(JSON.parse(ssh.stdin!).text, hostileText);
@@ -65,22 +57,23 @@ test("delivers to a machine without Herdr over non-interactive SSH, addressed by
     sshCalls.push({ args, stdin });
     return { code: 0, stdout: args.at(-1)!.endsWith(" list --json") ? intercomList : '{"ok":true}', stderr: "" };
   };
-  const result = await sendCrossMachine("host@buildbox", "hi", origin, { run, herdrBin: "herdr", remoteCommand: "pi-intercom" });
+  const result = await sendCrossMachine("reviewer@buildbox", "hi", origin, { run, herdrBin: "herdr", remoteCommand: "pi-intercom" });
   assert.equal(result.machine.label, "buildbox");
   assert.deepEqual(sshCalls.at(-1)!.args, ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "buildbox", "pi-intercom relay --envelope-stdin --json"]);
   assert.equal(JSON.parse(sshCalls.at(-1)!.stdin!).target, fakeSessionId);
 });
 
-test("finds a Pi session outside a Herdr pane in a saved machine's intercom roster over the saved SSH target", async () => {
+test("finds a session in a saved machine's intercom roster over the saved SSH target, without asking for its Herdr agents", async () => {
   const sshCalls: string[][] = [];
   const run: CommandRunner = async (command, args) => {
     if (command === "herdr") {
-      return args[0] === "machine" ? { code: 0, stdout: machines, stderr: "" } : { code: 0, stdout: JSON.stringify({ result: { agents: [] } }), stderr: "" };
+      assert.equal(args[0], "machine");
+      return { code: 0, stdout: machines, stderr: "" };
     }
     sshCalls.push(args);
     return { code: 0, stdout: args.at(-1)!.endsWith(" list --json") ? intercomList : '{"ok":true}', stderr: "" };
   };
-  const result = await sendCrossMachine("host@workstation", "hi", origin, { run, herdrBin: "herdr", remoteCommand: "pi-intercom" });
+  const result = await sendCrossMachine("reviewer@workstation", "hi", origin, { run, herdrBin: "herdr", remoteCommand: "pi-intercom" });
   assert.equal(result.machine.label, "workstation");
   assert.deepEqual(sshCalls, [
     ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "workstation.example", "pi-intercom list --json"],
@@ -124,7 +117,6 @@ test("discovery failures report that relay was not attempted", async () => {
     }
     return discoveryResult(command, args)!;
   };
-  // Herdr does not list "outside", so the SSH roster lookup runs and fails.
   await assert.rejects(
     sendCrossMachine("outside@workstation", "not sent", origin, { run, herdrBin: "herdr" }),
     /discovery.*before relay.*No message was sent/,
