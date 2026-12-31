@@ -13,7 +13,7 @@ The `intercom` tool description lists each action's call shape. This skill adds 
 
 ## When the tool is not in your tool list
 
-With `toolExposure: "deferred"` in the intercom config, the tool is registered but not declared, so it takes no prompt space. Reach it from a codemode script instead, with the same arguments as the cheat sheet below:
+With `toolExposure: "codemode"` or `"deferred"` in the intercom config, the tool is registered but not declared, so it takes no prompt space. Reach it from a codemode script instead, with the same arguments as the cheat sheet below:
 
 ```js
 const calls = await tools.intercom({ action: "list" });

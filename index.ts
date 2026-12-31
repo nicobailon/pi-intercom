@@ -244,9 +244,9 @@ function isClosedAskReply(result: SendResult): boolean {
   return result.code === "E_REPLY_TARGET" && result.reason === "Reply target does not match a pending ask";
 }
 
-// A deferred tool is reachable only from a codemode script, so hints must name the script call.
+// A codemode or deferred tool is reachable only from a codemode script, so hints must name the script call.
 function intercomCallHint(exposure: ToolExposure, call: string): string {
-  return exposure === "deferred" ? `tools.${call}` : call;
+  return exposure === "direct" ? call : `tools.${call}`;
 }
 
 function remoteListingText(listing: RemoteListing, exposure: ToolExposure): string {
@@ -1413,7 +1413,7 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
       ? `${relaySenderName(injectedMessage.crossMachine.origin)} · unverified cross-machine`
       : senderTabLabel(entry.from, entry.message) || entry.from.name || entry.from.id.slice(0, 8);
     const replyInstruction = replyCommand
-      ? `\n\nTo reply, use the intercom tool${config.toolExposure === "deferred" ? " from a codemode script" : ""}: ${replyCommand}`
+      ? `\n\nTo reply, use the intercom tool${config.toolExposure === "direct" ? "" : " from a codemode script"}: ${replyCommand}`
       : "";
     const deliveryMetadata = formatInboundDeliveryMetadata(injectedMessage);
     const trigger = delivery === "trigger" && shouldTriggerInboundMessage(entry, forceTrigger);
@@ -2751,6 +2751,15 @@ export default function piIntercomExtension(pi: ExtensionAPI, piVersion = VERSIO
     name: "intercom",
     label: "Intercom",
     exposure: config.toolExposure,
+    // Only "codemode" gets the namespace: Pi's codemode section lists namespaces of deferred tools too,
+    // so adding it for "deferred" would change that mode's prompt.
+    ...(config.toolExposure === "codemode" ? {
+      namespace: {
+        name: "intercom",
+        description: "Message, ask and hand over work to other Pi sessions",
+        instructions: `Call tools.intercom({ action: "list" }) to see the other sessions, then send, ask or reply by session name or ID. Incoming messages arrive as chat messages; answer a waiting ask with tools.intercom({ action: "reply", message: "..." }). describeTool("intercom") shows every action's call shape.`,
+      },
+    } : {}),
     description: `Send a message to another pi session on this machine, or on another machine over SSH.
 Use this to communicate findings, request help, or coordinate work with other sessions.
 
