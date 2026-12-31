@@ -43,8 +43,8 @@ export interface CrossMachineConfig {
 
 export type ProjectPlacement = "pane" | "tab" | "space";
 
-/** How the intercom tool reaches the model: declared, or deferred for codemode scripts. */
-export type ToolExposure = "direct" | "deferred";
+/** How the intercom tool reaches the model: declared, or registered for codemode scripts only. */
+export type ToolExposure = "direct" | "codemode" | "deferred";
 
 export interface HerdrConfig {
   /** Herdr app only: the older placement setting, used when the top-level projectPlacement is unset. */
@@ -214,8 +214,8 @@ export function loadConfig(): IntercomConfig {
     }
 
     if (Object.hasOwn(parsedConfig, "toolExposure")) {
-      if (parsedConfig.toolExposure !== "direct" && parsedConfig.toolExposure !== "deferred") {
-        throw new Error(`"toolExposure" must be "direct" or "deferred"`);
+      if (parsedConfig.toolExposure !== "direct" && parsedConfig.toolExposure !== "codemode" && parsedConfig.toolExposure !== "deferred") {
+        throw new Error(`"toolExposure" must be "direct", "codemode" or "deferred"`);
       }
       config.toolExposure = parsedConfig.toolExposure;
     }

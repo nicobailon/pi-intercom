@@ -4,6 +4,9 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+### Added
+- `toolExposure: "codemode"` in `config.json` keeps the `intercom` tool out of the model's tool list, like `"deferred"`, and lists it in Pi's codemode prompt section as one short `intercom` namespace line, so a model finds it without searching; `api("intercom")` in a script shows how to call it. Reply hints and errors name the script call `tools.intercom({...})`. `"direct"` and `"deferred"` are unchanged. Thanks to [@cai7199](https://github.com/cai7199) for #256.
+
 ## [0.20.0] - 2026-12-21
 
 ### Highlights

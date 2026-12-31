@@ -8,6 +8,7 @@ import { EventEmitter } from "node:events";
 interface Captured {
   name: string;
   exposure?: string;
+  namespace?: { name: string; description?: string; instructions?: string };
 }
 
 /** Enough of the extension API to load the extension without a session or a broker. */
@@ -43,8 +44,8 @@ function stubPi(tools: Captured[]) {
   };
 }
 
-/** Loads the extension against a temp config and returns the intercom tool's exposure. */
-async function intercomExposure(config: Record<string, unknown> | undefined): Promise<string | undefined> {
+/** Loads the extension against a temp config and returns the intercom tool as registered. */
+async function registeredIntercom(config: Record<string, unknown> | undefined): Promise<Captured> {
   const root = mkdtempSync(join(tmpdir(), "pi-intercom-exposure-"));
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   try {
@@ -56,7 +57,7 @@ async function intercomExposure(config: Record<string, unknown> | undefined): Pr
     piIntercomExtension(stubPi(tools) as never);
     const matching = tools.filter((tool) => tool.name === "intercom");
     assert.equal(matching.length, 1, "the intercom tool is registered exactly once");
-    return matching[0].exposure;
+    return matching[0];
   } finally {
     if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
@@ -65,9 +66,21 @@ async function intercomExposure(config: Record<string, unknown> | undefined): Pr
 }
 
 test("registers the intercom tool declared by default", async () => {
-  assert.equal(await intercomExposure(undefined), "direct");
+  const tool = await registeredIntercom(undefined);
+  assert.equal(tool.exposure, "direct");
+  assert.equal(tool.namespace, undefined);
 });
 
 test("registers the intercom tool deferred when configured", async () => {
-  assert.equal(await intercomExposure({ toolExposure: "deferred" }), "deferred");
+  const tool = await registeredIntercom({ toolExposure: "deferred" });
+  assert.equal(tool.exposure, "deferred");
+  assert.equal(tool.namespace, undefined);
+});
+
+test("registers the intercom tool for codemode under an intercom namespace when configured", async () => {
+  const tool = await registeredIntercom({ toolExposure: "codemode" });
+  assert.equal(tool.exposure, "codemode");
+  assert.equal(tool.namespace?.name, "intercom");
+  assert.ok(tool.namespace?.description);
+  assert.match(tool.namespace?.instructions ?? "", /tools\.intercom\(\{ action: "list" \}\)/);
 });

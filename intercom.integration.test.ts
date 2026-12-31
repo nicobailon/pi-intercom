@@ -3381,6 +3381,27 @@ test("obsolete toolVisibility config never hides or reveals the intercom tool", 
   });
 });
 
+test("an ask to a codemode-exposed session names the script call for replying", { concurrency: false }, async () => {
+  const { default: piIntercomExtension } = await import("./index.ts");
+
+  await withIntercomConfig({ toolExposure: "codemode" }, async () => {
+    const { planner, cleanup } = await setupClients();
+    const harness = createExtensionHarness("codemode-worker", { hasUI: true });
+    try {
+      piIntercomExtension(harness.pi as never);
+      await harness.emitLifecycle("session_start");
+      const worker = await waitForSessionByName(planner, "codemode-worker");
+      assert.equal((await planner.send(worker.id, { messageId: "codemode-ask", text: "Question?", expectsReply: true })).delivered, true);
+      await waitForCondition(() => harness.sentMessages.some((sent) => sent.message.content?.includes("Question?")), "injected ask");
+      const injected = harness.sentMessages.find((sent) => sent.message.content?.includes("Question?"))!;
+      assert.match(injected.message.content!, /To reply, use the intercom tool from a codemode script: tools\.intercom\(\{ action: "reply", message: "\.\.\." \}\)/);
+    } finally {
+      await harness.emitLifecycle("session_shutdown");
+      await cleanup();
+    }
+  });
+});
+
 test("contact supervisor tool renders reason and reply state", async () => {
   const { default: piIntercomExtension } = await import("./index.ts");
 
