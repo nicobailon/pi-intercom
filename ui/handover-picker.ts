@@ -20,7 +20,7 @@ export interface HandoverPickerResult {
   goal?: string;
 }
 
-/** Remote listing runs over SSH through Herdr, so it is injected. */
+/** Remote listing runs over SSH, so it is injected. */
 export interface RemoteSessionLister {
   listMachines(): Promise<SavedMachine[]>;
   listAgents(machine: SavedMachine): Promise<RemoteAgent[]>;

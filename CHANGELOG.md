@@ -4,6 +4,10 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+### Fixed
+- `worker@box` now reaches the `worker` that `list-remote` shows for that machine. A send to a saved Herdr machine checked `herdr agent list` first, where the same name can belong to a different session. Sends and the `/handover` picker now use only the machine's intercom roster, which the relay needs anyway. A name given only in Herdr no longer works as a target; use the intercom session name or the address from `list-remote`.
+- A session with a custom `stableId` can be addressed from another machine, and `list-remote` gives it an address.
+
 ## [0.21.0] - 2026-12-31
 
 ### Highlights
