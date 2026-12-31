@@ -411,7 +411,7 @@ The supervisor can reply with plain JSON or a fenced `json` block. If the reply 
 
 pi-subagents' own channel starts its questions with the same lines ("Subagent needs a supervisor decision." and so on), so check which tool the message names:
 
-- **pi-subagents' own channel:** the message ends with `Reply with: subagent_reply(...)`. Make that call, or find the question's ID with `subagent_status` and call `subagent_reply({ replyTo, message })`. Intercom `pending` and `reply` don't see these questions.
+- **pi-subagents' own channel:** the message has a `Live guidance: subagent_steer(...)` line, and a question also has a `Reply with: subagent_reply(...)` line. Make that call, or find the question's ID with `subagent_status` and call `subagent_reply({ replyTo, message })`. To redirect the child, use `subagent_steer`, not Intercom `send`. Intercom `pending` and `reply` don't see these messages.
 - **Intercom:** the message comes from the child's session, as shown above, with an `intercom` reply hint. Use `reply`, or `pending` and then `reply` with `to` when several children wait.
 
 ## Tool Reference

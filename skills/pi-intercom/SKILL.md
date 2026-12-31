@@ -53,7 +53,7 @@ A child started by `pi-subagents` reaches its supervisor through `contact_superv
 
 The question reaches you through one of two channels, and each has its own reply tool. Answer with the one the message names:
 
-- **pi-subagents' own channel:** the message ends with `Reply with: subagent_reply(...)`. Make that call, or find the question's ID in `subagent_status` and call `subagent_reply({ replyTo, message })`. Intercom `pending` and `reply` never see these questions.
+- **pi-subagents' own channel:** the message has a `Live guidance: subagent_steer(...)` line, and a question also has a `Reply with: subagent_reply(...)` line. Make that call, or find the question's ID in `subagent_status` and call `subagent_reply({ replyTo, message })`. To redirect the child, use `subagent_steer`, not Intercom `send`. Intercom `pending` and `reply` never see these messages.
 - **Intercom:** the message comes from the child's session and says "To reply, use the intercom tool". The rules below apply.
 
 - **Decision:** the child is blocked until you `reply`. To ask it something first, put the question in that `reply`; an `ask` to a child waiting on you is refused.
