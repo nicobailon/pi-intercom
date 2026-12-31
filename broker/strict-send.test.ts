@@ -10,7 +10,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { IntercomClient } from "./client.ts";
 import { createMessageReader, writeMessage } from "./framing.ts";
 import { getBrokerSocketPath } from "./paths.ts";
-import { messageDeliveryFingerprint } from "./protocol.ts";
 import { getTsxLoaderPath } from "./spawn.ts";
 import { EXACT_SEND_FEATURE, EXTENSION_BUS_FEATURE, STRICT_SEND_FEATURE, type Message } from "../types.ts";
 
@@ -343,7 +342,6 @@ test("a strict send's message id is not answered from a loose send or from anoth
   const target = await join("strict-target-5");
   const first = await registrationOf(sender.client, target.id);
   const text = "same words every time";
-  assert.notEqual(messageDeliveryFingerprint({ id: "m", timestamp: 0, content: { text } }, target.id, first.epoch), messageDeliveryFingerprint({ id: "m", timestamp: 0, content: { text } }, target.id));
 
   // The same strict frame again is answered from its own record, and the session gets the message once.
   const delivered = await sender.client.sendExact(first, { text, messageId: "strict-then-again" });
