@@ -24,6 +24,7 @@
     "idle-wake.ts",
     "project-agent.ts",
     "reply-tracker.ts",
+    "session-label.ts",
     "broker/**/*.ts",
     "hosts/**/*.ts",
     "ui/**/*.ts",
