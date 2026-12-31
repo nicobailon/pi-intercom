@@ -5,6 +5,8 @@ import { getIntercomDirPath } from "./broker/paths.ts";
 import { defaultMachineName } from "./cross-machine-envelope.ts";
 
 const DEFAULT_ASK_TIMEOUT_MS = 10 * 60 * 1000;
+// Node coerces a larger setTimeout delay to 1ms rather than waiting longer.
+export const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const INTERCOM_SCOPE_ID_ENV = "PI_INTERCOM_SCOPE_ID";
 
 export function getAskTimeoutMs(): number {
@@ -14,8 +16,8 @@ export function getAskTimeoutMs(): number {
   }
 
   const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new Error("PI_INTERCOM_ASK_TIMEOUT_MS must be a positive integer number of milliseconds");
+  if (!Number.isSafeInteger(value) || value <= 0 || value > MAX_TIMER_DELAY_MS) {
+    throw new Error(`PI_INTERCOM_ASK_TIMEOUT_MS must be a positive integer number of milliseconds (at most ${MAX_TIMER_DELAY_MS})`);
   }
   return value;
 }
@@ -200,7 +202,7 @@ export function loadConfig(): IntercomConfig {
     if (Object.hasOwn(parsedConfig, "noWakeDelayMs")) {
       const value = parsedConfig.noWakeDelayMs;
       // setTimeout fires at once for a delay that does not fit a 32-bit signed integer.
-      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > 2_147_483_647) {
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > MAX_TIMER_DELAY_MS) {
         throw new Error(`"noWakeDelayMs" must be a non-negative integer number of milliseconds`);
       }
       config.noWakeDelayMs = value;

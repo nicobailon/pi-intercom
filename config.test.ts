@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { getConfigPath, loadConfig } from "./config.ts";
+import { getAskTimeoutMs, getConfigPath, loadConfig } from "./config.ts";
 
 async function withAgentDir<T>(agentDir: string, fn: () => T | Promise<T>): Promise<T> {
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -15,6 +15,19 @@ async function withAgentDir<T>(agentDir: string, fn: () => T | Promise<T>): Prom
     else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
   }
 }
+
+test("getAskTimeoutMs rejects delays that overflow Node's timer range", () => {
+  const previous = process.env.PI_INTERCOM_ASK_TIMEOUT_MS;
+  try {
+    process.env.PI_INTERCOM_ASK_TIMEOUT_MS = "2147483647";
+    assert.equal(getAskTimeoutMs(), 2_147_483_647);
+    process.env.PI_INTERCOM_ASK_TIMEOUT_MS = "2147483648";
+    assert.throws(() => getAskTimeoutMs(), /at most 2147483647/);
+  } finally {
+    if (previous === undefined) delete process.env.PI_INTERCOM_ASK_TIMEOUT_MS;
+    else process.env.PI_INTERCOM_ASK_TIMEOUT_MS = previous;
+  }
+});
 
 test("getConfigPath uses the centralized intercom runtime directory", () => {
   assert.equal(getConfigPath("/tmp/pi-agent/intercom"), join("/tmp/pi-agent", "intercom", "config.json"));
