@@ -46,7 +46,7 @@ test("a throwing host gives its sessions a host_error location, and an unknown k
     const located = await registry.locateSessions([
       { sessionId: "s-a", pane: { kind: "a", id: "a1" } },
       { sessionId: "s-b", pane: { kind: "b", id: "b1" } },
-      { sessionId: "s-z", pane: { kind: "tmux", id: "%1" } },
+      { sessionId: "s-z", pane: { kind: "z", id: "z1" } },
     ]);
     assert.deepEqual(located.get("s-a"), { status: "unavailable", kind: "a", paneId: "a1", reason: "host_error", detail: "TypeError: boom" });
     assert.equal(located.get("s-b")?.status, "current");
@@ -58,10 +58,15 @@ test("a throwing host gives its sessions a host_error location, and an unknown k
   }
 });
 
+test("hostNames reads as one phrase", () => {
+  const names = (...hosts: string[]) => createHostRegistry(hosts.map((name) => fakeHost(name, name)), outside).hostNames();
+  assert.deepEqual([names("A"), names("A", "B"), names("A", "B", "C")], ["A", "A or B", "A, B or C"]);
+});
+
 test("hostName names a kind's host, and shows an unknown kind as it is", () => {
   const registry = createHostRegistry([fakeHost("A", "a")], outside);
   assert.equal(registry.hostName("a"), "A");
-  assert.equal(registry.hostName("tmux"), "tmux");
+  assert.equal(registry.hostName("z"), "z");
 });
 
 test("an inherited placement applies to its own pane kind, and an explicit one wins over it", async () => {

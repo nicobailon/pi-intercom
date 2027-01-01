@@ -6,7 +6,7 @@ export interface DetectedPane {
   pane: HostPane;
   /** The Pi session file, which the Herdr TUI joins its panes on. */
   sessionFile?: string;
-  /** The Herdr API socket of the Herdr session that runs this pane. */
+  /** The API socket of the server that runs this pane: a Herdr session's or a tmux server's. */
   apiSocket?: string;
 }
 
@@ -36,7 +36,7 @@ export interface PaneHost {
   /** The pane this process runs in, if this host runs it. */
   detect(env: NodeJS.ProcessEnv, pi: { sessionFile?: string }): DetectedPane | undefined;
   /** Open a pane for the project beside `from`, start the command in it, and return the new pane's ID. */
-  open(from: HostPane, launch: ProjectLaunch): Promise<string>;
+  open(from: DetectedPane, launch: ProjectLaunch): Promise<string>;
   /** One live location per session given, keyed by session ID; a failure is an unavailable location, never a throw. */
   locate(sessions: readonly HostLookup[]): Promise<ReadonlyMap<string, HostLocation>>;
 }

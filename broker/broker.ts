@@ -23,7 +23,7 @@ import type { DeliveryState, SessionInfo, Message, BrokerMessage, ExtensionCapab
 import { ExtensionStateManager } from "./extension-state.ts";
 import { assertNoLiveBroker } from "./runtime-claim.ts";
 import { locateSessions } from "../hosts/index.ts";
-import { publishedHostFields, withLocations } from "./host-fields.ts";
+import { brokerHostHints, publishedHostFields, withLocations } from "./host-fields.ts";
 
 const INTERCOM_DIR = getIntercomDirPath();
 const LISTEN_TARGET = getBrokerListenTarget();
@@ -80,7 +80,7 @@ interface ConnectedSession {
   /** Stable Pi session identity used only for live Herdr snapshot joins. This
    * is a self-asserted local-client hint, not authenticated location evidence. */
   sessionFile?: string;
-  /** Herdr API socket of the client's own Herdr session, also a self-asserted local-client hint. */
+  /** Socket of the Herdr session or tmux server that runs the client's pane, also a self-asserted local-client hint. */
   apiSocket?: string;
   acknowledgesReceipts: boolean;
   /** Heartbeat interval the client promised; absent for clients that never heartbeat. */
@@ -630,8 +630,7 @@ class IntercomBroker {
           lastPresenceBroadcastAt: Date.now(),
           ownerOrder: previous?.ownerOrder ?? this.nextOwnerOrder++,
           extensions,
-          ...(session.herdrSessionPath ? { sessionFile: session.herdrSessionPath } : {}),
-          ...(session.herdrSocketPath ? { apiSocket: session.herdrSocketPath } : {}),
+          ...brokerHostHints(session),
           acknowledgesReceipts: session.acknowledgesReceipts === true,
           ...(session.livenessIntervalMs !== undefined ? { livenessIntervalMs: session.livenessIntervalMs } : {}),
           lastInboundAt: Date.now(),

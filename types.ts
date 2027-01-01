@@ -26,7 +26,7 @@ export type HerdrLocation =
 
 /**
  * The pane a session runs in, in its host's own form: `kind` names the host
- * and pane type ("herdr-tui", "herdr-app", "rex"), `id` the pane.
+ * and pane type ("herdr-tui", "herdr-app", "rex", "tmux"), `id` the pane.
  */
 export interface HostPane {
   kind: string;
@@ -186,6 +186,8 @@ export type SessionRegistration = Omit<SessionInfo, "id" | "endpointEpoch" | "pe
   herdrSessionPath?: string;
   /** Broker-only: the Herdr API socket (HERDR_SOCKET_PATH) of the client's own Herdr session; never returned in the public roster. */
   herdrSocketPath?: string;
+  /** Broker-only: the socket of the tmux server that runs the client's pane; never returned in the public roster. */
+  tmuxSocketPath?: string;
   /** The client sends `receiver_received` for every message it is handed, so the broker may wait for it before reporting delivery. */
   acknowledgesReceipts?: boolean;
   /** The client sends a frame at least this often, so the broker may drop it after several silent intervals. */

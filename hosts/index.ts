@@ -3,6 +3,7 @@ import type { ProjectPlacement } from "../config.ts";
 import type { DetectedPane, HostLookup, PaneHost, ProjectLaunch } from "./host.ts";
 import { herdrHost, openOutsideAnyHost } from "./herdr/index.ts";
 import { rexHost } from "./rex/index.ts";
+import { tmuxHost } from "./tmux/index.ts";
 
 /** Reason for a location an adapter failed to give because it threw. */
 export const HOST_ERROR = "host_error";
@@ -41,7 +42,7 @@ export function createHostRegistry(hosts: readonly PaneHost[], outsideAnyHost: (
         const detected = host.detect(env, {});
         if (!detected) continue;
         const entry = host.kinds[detected.pane.kind]!;
-        return host.open(detected.pane, { ...launch, placement: placementFor(`From ${entry.label}`, entry.placements, choice.explicit, choice.inherited?.[detected.pane.kind]) });
+        return host.open(detected, { ...launch, placement: placementFor(`From ${entry.label}`, entry.placements, choice.explicit, choice.inherited?.[detected.pane.kind]) });
       }
       return outsideAnyHost({ ...launch, placement: placementFor("Outside any multiplexer", ["pane"], choice.explicit) });
     },
@@ -49,8 +50,8 @@ export function createHostRegistry(hosts: readonly PaneHost[], outsideAnyHost: (
     /** A kind from a newer or unknown peer is shown as it is. */
     hostName: (kind: string): string => hostFor(kind)?.name ?? kind,
 
-    /** The hosts' names as one phrase for text people and agents read, such as "Herdr or Rex". */
-    hostNames: (): string => hosts.map((host) => host.name).join(" or "),
+    /** The hosts' names as one phrase for text people and agents read, such as "tmux, Herdr or Rex". */
+    hostNames: (): string => new Intl.ListFormat("en-GB", { type: "disjunction" }).format(hosts.map((host) => host.name)),
 
     shortHostId: (kind: string, id: string): string => hostFor(kind)?.shortId?.(id) ?? id,
 
@@ -74,5 +75,6 @@ export function createHostRegistry(hosts: readonly PaneHost[], outsideAnyHost: (
   };
 }
 
+// tmux is tried first: a tmux pane inherits the variables of the Herdr pane or Rex block its server started in.
 // Herdr is tried before Rex: either's variables can leak into a terminal of the other, so this order, not nesting, decides.
-export const { currentHost, openPane, hostName, hostNames, shortHostId, locateSessions } = createHostRegistry([herdrHost, rexHost], openOutsideAnyHost);
+export const { currentHost, openPane, hostName, hostNames, shortHostId, locateSessions } = createHostRegistry([tmuxHost, herdrHost, rexHost], openOutsideAnyHost);

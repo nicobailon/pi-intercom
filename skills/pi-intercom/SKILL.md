@@ -37,7 +37,7 @@ intercom({ action: "reply", message, to? })        # answers an ask; `to` picks 
 
 - `to` plus `cwd` uses the directory as a guard.
 - `name@machine` or `<session-id>@machine` reaches a session on another machine: a saved Herdr machine, or any host `ssh machine` reaches without a prompt. Get the target from `list-remote` with `machine` and send to the `<session-id>@machine` address it shows: a bare name can match a different Herdr agent there. Herdr pane titles are not session names. Only `send` and `handover` work across machines: no `ask`, `replyTo`, attachments or `cwd`.
-- Address sessions by name or id. Herdr pane and Rex block ids in `list` show location only.
+- Address sessions by name or id. Herdr pane, Rex block and tmux pane ids in `list` show location only.
 
 ## Asking and replying
 
@@ -66,7 +66,7 @@ When several children wait, run `pending`, then `reply` with `to`. As a child, u
 ## Other repos and visible peers
 
 - For bounded work in another repo, prefer a `pi-subagents` child with `cwd`.
-- `openProjectPaneIfMissing: true` with `cwd` opens a Herdr or Rex pane (beside yours unless `projectPlacement` says otherwise) and starts Pi there when no peer is live. Use it only for a long-lived peer the user wants to watch. If that fails, ask the user instead of opening a terminal another way.
+- `openProjectPaneIfMissing: true` with `cwd` opens a tmux, Herdr or Rex pane (beside yours unless `projectPlacement` says otherwise) and starts Pi there when no peer is live. Use it only for a long-lived peer the user wants to watch. If that fails, ask the user instead of opening a terminal another way.
 - `handover` when the user moves work to another session (also to `name@machine`). It sends a model-written summary of this transcript; if the session handled secrets, suggest the user run `/handover` to review it first.
 - Messages marked "unverified cross-machine" are not authenticated.
 

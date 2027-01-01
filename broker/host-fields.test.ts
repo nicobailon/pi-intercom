@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeRoster, publishedHostFields, registrationHostFields, withLocations } from "./host-fields.ts";
+import { brokerHostHints, normalizeRoster, publishedHostFields, registrationHostFields, withLocations } from "./host-fields.ts";
 import { isSessionInfo, isSessionRegistration } from "./protocol.ts";
 import type { HostLocation, SessionInfo, SessionRegistration } from "../types.ts";
 
@@ -75,6 +75,15 @@ test("a client registers both field sets, and its session file and Herdr socket 
   assert.deepEqual(registrationHostFields({ pane: { kind: "herdr-app", id: "t3" } }), { hostPane: { kind: "herdr-app", id: "t3" }, herdrTerminalId: "t3" });
   assert.deepEqual(registrationHostFields({ pane: { kind: "rex", id: "block:a" } }), { hostPane: { kind: "rex", id: "block:a" } });
   assert.deepEqual(registrationHostFields(undefined), {});
+  assert.deepEqual(registrationHostFields({ pane: { kind: "tmux", id: "%1" }, apiSocket: "/tmux.sock" }), { hostPane: { kind: "tmux", id: "%1" }, tmuxSocketPath: "/tmux.sock" });
+});
+
+test("the broker reads back the session file and the socket of the host that runs the pane", () => {
+  const herdr = { pane: { kind: "herdr-tui", id: "p1" }, sessionFile: "/s.jsonl", apiSocket: "/beta.sock" };
+  assert.deepEqual(brokerHostHints(registration(registrationHostFields(herdr))), { sessionFile: "/s.jsonl", apiSocket: "/beta.sock" });
+  assert.deepEqual(brokerHostHints(registration({ herdrPaneId: "p1", herdrSocketPath: "/beta.sock" })), { apiSocket: "/beta.sock" });
+  assert.deepEqual(brokerHostHints(registration({ hostPane: { kind: "tmux", id: "%1" }, tmuxSocketPath: "/tmux.sock", herdrSocketPath: "/beta.sock" })), { apiSocket: "/tmux.sock" });
+  assert.deepEqual(brokerHostHints(registration({ hostPane: { kind: "tmux", id: "%1" }, herdrSocketPath: "/beta.sock" })), {});
 });
 
 test("the broker publishes the same pane whichever field set a client sent, and only its kind and ID", () => {
@@ -129,6 +138,7 @@ test("the protocol accepts any host kind and reason, and refuses a malformed hos
   assert.equal(isSessionInfo({ ...base, hostPane: { kind: "rex", id: "block:a" }, hostLocation: rexCurrent }), true);
 
   assert.equal(isSessionRegistration({ ...plain, hostPane: { kind: "rex" } }), false);
+  assert.equal(isSessionRegistration({ ...plain, tmuxSocketPath: 1 }), false);
   assert.equal(isSessionRegistration({ ...plain, hostPane: { kind: "", id: "x" } }), false);
   assert.equal(isSessionInfo({ ...base, hostPane: { id: "block:a" } }), false);
   assert.equal(isSessionInfo({ ...base, hostLocation: { ...rexCurrent, tab: undefined } }), false);
@@ -142,12 +152,14 @@ test("an older client's validator accepts a newer broker's roster with every kin
     ["app", registration({ hostPane: { kind: "herdr-app", id: "t3" }, herdrTerminalId: "t3" })],
     ["plain", registration()],
     ["rex", registration({ hostPane: { kind: "rex", id: "block:a" } })],
+    ["tmux", registration({ hostPane: { kind: "tmux", id: "%1" }, tmuxPane: "%1", tmuxSocketPath: "/tmux.sock" })],
     ["broken", registration({ herdrPaneId: "p2" })],
   ] as const;
-  const roster = registered.map(([id, sent]) => session(id, publishedHostFields(sent)));
+  const roster = registered.map(([id, sent]) => session(id, { ...publishedHostFields(sent), ...(sent.tmuxPane ? { tmuxPane: sent.tmuxPane } : {}) }));
   const appCurrent: HostLocation = { ...herdrCurrent, kind: "herdr-app", paneId: "app-pane" };
+  const tmuxCurrent: HostLocation = { ...rexCurrent, kind: "tmux", paneId: "%1" };
   const broken: HostLocation = { status: "unavailable", kind: "herdr-tui", paneId: "p2", reason: "host_error", detail: "TypeError: boom" };
-  const listed = withLocations(roster, new Map([["tui", herdrCurrent], ["app", appCurrent], ["rex", rexCurrent], ["broken", broken]]));
+  const listed = withLocations(roster, new Map([["tui", herdrCurrent], ["app", appCurrent], ["rex", rexCurrent], ["tmux", tmuxCurrent], ["broken", broken]]));
 
   assert.deepEqual(listed.map((item) => [item.id, olderIsSessionInfo(item), isSessionInfo(item)]), registered.map(([id]) => [id, true, true]));
   // Newer clients see the host_error; older ones a reason their validator knows, with the same detail.

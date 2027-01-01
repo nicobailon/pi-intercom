@@ -691,7 +691,8 @@ function formatSessionListRow(session: SessionInfo, currentCwd: string, isSelf: 
   const tags = [isSelf ? "self" : session.cwd === currentCwd ? "same cwd" : undefined, session.status]
     .filter((tag): tag is string => Boolean(tag));
   const suffix = tags.length ? ` [${tags.join(", ")}]` : "";
-  const pane = session.tmuxPane ? ` · tmux ${session.tmuxPane}` : "";
+  // A tmux location names the pane itself.
+  const pane = session.tmuxPane && session.hostLocation?.kind !== "tmux" ? ` · tmux ${session.tmuxPane}` : "";
   const place = locationText(session, "full");
   const location = place ? ` · ${place}` : "";
   return `• ${name} (${idPrefix}) — ${session.cwd} (${session.model}${formatContextUsage(session)}${pane})${location}${suffix}`;
@@ -2845,10 +2846,10 @@ Usage:
         description: "For openProjectPaneIfMissing, focus the new pane. Defaults to true.",
       })),
       workspaceId: Type.Optional(Type.String({
-        description: "For 'list': only show peers in this workspace: a Herdr workspace or Rex session ID, the first bracketed ID in a `list` location.",
+        description: "For 'list': only show peers in this workspace: a Herdr workspace, Rex session or tmux session ID, the first bracketed ID in a `list` location.",
       })),
       tabId: Type.Optional(Type.String({
-        description: "For 'list': only show peers in this tab: a Herdr tab or Rex window ID, the second bracketed ID in a `list` location.",
+        description: "For 'list': only show peers in this tab: a Herdr tab, Rex window or tmux window ID, the second bracketed ID in a `list` location.",
       })),
       machine: Type.Optional(Type.String({
         description: "For 'list-remote' only: the saved Herdr machine or SSH host whose sessions to list. Omit to list saved Herdr machines.",
