@@ -34,19 +34,28 @@ function paneOf(session: Pick<SessionInfo, "hostPane" | "herdrPaneId" | "herdrTe
 }
 
 /** What a client registers for its pane: both field sets, and the hints only the broker reads. */
-export function registrationHostFields(detected: DetectedPane | undefined): Pick<SessionRegistration, "hostPane" | "herdrPaneId" | "herdrTerminalId" | "herdrSessionPath" | "herdrSocketPath"> {
+export function registrationHostFields(detected: DetectedPane | undefined): Pick<SessionRegistration, "hostPane" | "herdrPaneId" | "herdrTerminalId" | "herdrSessionPath" | "herdrSocketPath" | "tmuxSocketPath"> {
   if (!detected) return {};
   return {
     hostPane: detected.pane,
     ...herdrAliases(detected.pane),
     ...(detected.sessionFile ? { herdrSessionPath: detected.sessionFile } : {}),
-    ...(detected.apiSocket ? { herdrSocketPath: detected.apiSocket } : {}),
+    ...(detected.apiSocket ? { [detected.pane.kind === "tmux" ? "tmuxSocketPath" : "herdrSocketPath"]: detected.apiSocket } : {}),
   };
 }
 
 /** "not under Herdr", for a session the roster marks not_hosted for older clients and no host locates. */
 export function notHostedNote(session: SessionInfo): string | undefined {
   return !session.hostLocation && session.herdrLocation?.status === "not_hosted" ? "not under Herdr" : undefined;
+}
+
+/** The registered hints as the broker hands them to a host's lookup. */
+export function brokerHostHints(registration: SessionRegistration): Pick<DetectedPane, "sessionFile" | "apiSocket"> {
+  const apiSocket = paneOf(registration)?.kind === "tmux" ? registration.tmuxSocketPath : registration.herdrSocketPath;
+  return {
+    ...(registration.herdrSessionPath ? { sessionFile: registration.herdrSessionPath } : {}),
+    ...(apiSocket ? { apiSocket } : {}),
+  };
 }
 
 /** The pane fields the broker publishes for a registration: both field sets, never the hints. */

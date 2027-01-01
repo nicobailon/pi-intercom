@@ -4,6 +4,13 @@ All notable changes to the `pi-intercom` extension will be documented in this fi
 
 ## [Unreleased]
 
+### Added
+- pi-intercom works in tmux, as it does in Herdr and Rex. From a Pi session in a tmux pane, sending to a project folder with no session running (`openProjectPaneIfMissing`) or `/handover ./other-project` opens a pane beside yours, starts Pi there and delivers the message. `projectPlacement` can open it in a new tmux window (`"tab"`) or session (`"space"`) instead. `list` shows which tmux session, window and pane each peer runs in, also for peers on different tmux servers, keeps up when you move a pane, and its `workspaceId` and `tabId` filters take a tmux session or window ID. Needs tmux 3.2 or newer. Thanks to [@maxrodrigo](https://github.com/maxrodrigo) for #250.
+
+### Changed
+- Pi in tmux inside a Herdr pane or Rex block now counts as running in tmux: project panes open in tmux, and `list` shows its tmux location.
+- The `intercom` tool's description now names tmux, Herdr and Rex, so each model's cached prompt is rebuilt once after you update.
+
 ## [0.21.0] - 2026-12-31
 
 ### Highlights

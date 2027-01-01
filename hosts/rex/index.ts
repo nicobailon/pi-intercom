@@ -12,6 +12,6 @@ export const rexHost: PaneHost = {
     const blockId = env.REX_BLOCK?.trim();
     return blockId ? { pane: { kind: "rex", id: blockId } } : undefined;
   },
-  open: (from, launch) => openRexPane({ ...launch, blockId: from.id }),
+  open: ({ pane }, launch) => openRexPane({ ...launch, blockId: pane.id }),
   locate: locateRex,
 };

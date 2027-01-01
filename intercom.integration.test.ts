@@ -42,10 +42,12 @@ const previousHcTerminalId = process.env.HC_TERMINAL_ID;
 process.env.HOME = sharedHomeDir;
 process.env.USERPROFILE = sharedHomeDir;
 // Synthetic extension harnesses are not running in the parent test runner's
-// Herdr pane, Herdr app terminal or Rex block. Individual Herdr and Rex integration cases register an explicit pane id.
+// Herdr pane, Herdr app terminal, Rex block or tmux pane. Individual host integration cases register an explicit pane id.
 delete process.env.HERDR_PANE_ID;
 delete process.env.HC_TERMINAL_ID;
 delete process.env.REX_BLOCK;
+delete process.env.TMUX;
+delete process.env.TMUX_PANE;
 const { IntercomClient, IntercomSessionHeldError } = await import("./broker/client.ts");
 const { getTsxLoaderPath } = await import("./broker/spawn.ts");
 const tsxImportArgs = ["--import", pathToFileURL(getTsxLoaderPath()).href];
@@ -1644,6 +1646,155 @@ test("in a Rex block, /handover to a project path splits beside the caller, star
     await setup.cleanup();
     rmSync(rex.dir, { recursive: true, force: true });
     rmSync(project, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A stand-in for the tmux CLI, first on PATH, in the shapes tmux prints. It
+ * appends each call's arguments to calls.jsonl. `list-panes` answers from
+ * servers.json ({ socket: { pane: [session, sessionName, window, windowName] } }),
+ * which a test rewrites to move a pane; a socket not in it has no server.
+ * split-window creates "%9".
+ */
+function tmuxFixture(servers: Record<string, Record<string, [string, string, string, string]>>) {
+  const dir = mkdtempSync(path.join(tmpdir(), "pi-intercom-tmux-"));
+  const serversPath = path.join(dir, "servers.json");
+  const callsPath = path.join(dir, "calls.jsonl");
+  const update = (next: typeof servers) => writeFileSync(serversPath, JSON.stringify(next));
+  update(servers);
+  writeFileSync(callsPath, "");
+  writeFileSync(path.join(dir, "tmux"), `#!${process.execPath}
+const fs = require("fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(callsPath)}, JSON.stringify(args) + "\\n");
+const socket = args[args.indexOf("-S") + 1];
+if (args.includes("list-panes")) {
+  const panes = JSON.parse(fs.readFileSync(${JSON.stringify(serversPath)}, "utf-8"))[socket];
+  if (!panes) { console.error("no server running on " + socket); process.exit(1); }
+  for (const [pane, [session, sessionName, window, windowName]] of Object.entries(panes)) console.log([pane, session, window, sessionName, windowName].join("\\t"));
+} else if (args.includes("split-window")) {
+  console.log("%9");
+}
+`);
+  chmodSync(path.join(dir, "tmux"), 0o755);
+  return {
+    dir,
+    path: `${dir}${path.delimiter}${process.env.PATH}`,
+    update,
+    calls: (): string[][] => readFileSync(callsPath, "utf-8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]),
+  };
+}
+
+test("broker resolves tmux panes live on each peer's own server, and list filters by tmux session and window", { concurrency: false, skip: process.platform === "win32" }, async () => {
+  const main = { "%0": ["$0", "work", "@0", "editor"], "%1": ["$0", "work", "@1", "tests"] } satisfies Record<string, [string, string, string, string]>;
+  const other = { "%0": ["$5", "scratch", "@8", "logs"] } satisfies Record<string, [string, string, string, string]>;
+  const tmux = tmuxFixture({ "/main.sock": main, "/other.sock": other });
+  const setup = await withEnv("PATH", tmux.path, () => setupClients());
+  const workers = [new IntercomClient(), new IntercomClient(), new IntercomClient()];
+  const harness = createExtensionHarness("tmux-caller", { sessionId: "tmux-caller-session" });
+
+  try {
+    for (const [index, [name, pane, socket]] of ([["tmux-tests", "%1", "/main.sock"], ["tmux-other", "%0", "/other.sock"], ["tmux-down", "%0", "/down.sock"]] as const).entries()) {
+      await workers[index]!.connect({ name, cwd: repoDir, model: "test-model", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now(), tmuxPane: pane, hostPane: { kind: "tmux", id: pane }, tmuxSocketPath: socket });
+    }
+    const place = async (name: string) => {
+      const location = (await waitForSessionByName(setup.planner, name)).hostLocation;
+      return location?.status === "current" ? [location.workspace.label, location.tab.label, location.tab.id] : location?.reason;
+    };
+    // The caller registers through the extension, from its environment, as Pi in a tmux pane does.
+    await withEnv("TMUX", "/main.sock,4242,0", () => withEnv("TMUX_PANE", "%0", async () => {
+      const { default: piIntercomExtension } = await import("./index.ts");
+      piIntercomExtension(harness.pi as never);
+      await harness.emitLifecycle("session_start");
+      await waitForSessionByName(setup.planner, "tmux-caller");
+    }));
+    const caller = await waitForSessionByName(setup.planner, "tmux-caller");
+    assert.deepEqual(caller.hostLocation && { ...caller.hostLocation, refreshedAt: 0 }, {
+      status: "current", kind: "tmux", workspace: { id: "$0", label: "work" }, tab: { id: "@0", label: "editor" }, paneId: "%0", refreshedAt: 0,
+    });
+    // Older clients read tmuxPane; the socket stays with the broker.
+    assert.deepEqual([caller.tmuxPane, "tmuxSocketPath" in caller, "apiSocket" in caller], ["%0", false, false]);
+
+    // Both servers have a %0, and a third is down: each peer is located on its own, or unavailable alone.
+    assert.deepEqual([await place("tmux-tests"), await place("tmux-other"), await place("tmux-down")], [["work", "tests", "@1"], ["scratch", "logs", "@8"], "tmux_unavailable"]);
+
+    const intercomTool = harness.tools.find((tool) => tool.name === "intercom")!;
+    const list = async (params: Record<string, string>) => {
+      const result = await intercomTool.execute("tmux-list", { action: "list", ...params }, new AbortController().signal, undefined, harness.ctx);
+      return result.content.map((part) => part.text).join("\n").split("\n\n")[1]!;
+    };
+    const bySession = await list({ workspaceId: "$0" });
+    assert.match(bySession, /^\*\*Other sessions \(workspace: \$0\):\*\*\n• tmux-tests .* · tmux work \[\$0\] \/ tests \[@1\] \/ pane %1/);
+    assert.doesNotMatch(bySession, /tmux-other|tmux-down|planner/);
+    // The location names the pane; the row doesn't repeat it.
+    assert.equal(bySession.match(/%1/g)?.length, 1);
+    const byWindow = await list({ tabId: "@8" });
+    assert.match(byWindow, /\n• tmux-other /);
+    assert.doesNotMatch(byWindow, /tmux-tests|tmux-down/);
+    assert.match(await list({}), /tmux-down .* · tmux location unavailable: tmux_unavailable \(pane %0\)/);
+
+    // The pane moves to a window of its own: the next list shows it.
+    tmux.update({ "/main.sock": { ...main, "%1": ["$0", "work", "@3", "broken-out"] }, "/other.sock": other });
+    assert.deepEqual(await place("tmux-tests"), ["work", "broken-out", "@3"]);
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    for (const worker of workers) await worker.disconnect().catch(() => undefined);
+    await setup.cleanup();
+    rmSync(tmux.dir, { recursive: true, force: true });
+  }
+});
+
+test("in a tmux pane, a send and /handover to a project path split beside the caller, start Pi and deliver", { concurrency: false, skip: process.platform === "win32" }, async () => {
+  const tmux = tmuxFixture({ "/main.sock": { "%3": ["$0", "work", "@0", "editor"] } });
+  const setup = await withEnv("PATH", tmux.path, () => setupClients());
+  // The TUI can't run here: the generated summary and the review editor are stand-ins.
+  const harness = createExtensionHarness("tmux-sender", {
+    sessionId: "tmux-sender-session",
+    hasUI: true,
+    ui: {
+      custom: async () => ({ text: "## Next task\nSay hello." }),
+      editor: async (_title: string, text: string) => text,
+      notify: () => undefined,
+    },
+  });
+  const projects: string[] = [];
+  const workers: InstanceType<typeof IntercomClient>[] = [];
+
+  try {
+    await withEnv("PATH", tmux.path, () => withEnv("TMUX", "/main.sock,4242,0", () => withEnv("TMUX_PANE", "%3", async () => {
+      const { default: piIntercomExtension } = await import("./index.ts");
+      piIntercomExtension(harness.pi as never);
+      await harness.emitLifecycle("session_start");
+      await waitForSessionByName(setup.planner, "tmux-sender");
+      const intercomTool = harness.tools.find((tool) => tool.name === "intercom")!;
+
+      for (const [name, deliver] of [
+        ["send", (cwd: string) => intercomTool.execute("tmux-send", { action: "send", cwd, message: "Say hello.", openProjectPaneIfMissing: true }, new AbortController().signal, undefined, harness.ctx)],
+        ["handover", (cwd: string) => harness.commands.get("handover")!(`${cwd} Say hello.`, harness.ctx)],
+      ] as const) {
+        const project = realpathSync(mkdtempSync(path.join(tmpdir(), `tmux-${name}-`)));
+        projects.push(project);
+        const worker = new IntercomClient();
+        workers.push(worker);
+        const received: Message[] = [];
+        worker.on("message", (_from: SessionInfo, message: Message) => received.push(message));
+        const before = tmux.calls().length;
+        const calls = () => tmux.calls().slice(before).filter((args) => !args.includes("list-panes"));
+
+        const delivered = Promise.resolve(deliver(project));
+        await waitForCondition(() => calls().some((args) => args.at(-1) === "Enter"), "Pi to be typed into the new pane");
+        await worker.connect({ name: `tmux-${name}-worker`, cwd: project, model: "test-model", pid: process.pid, startedAt: Date.now(), lastActivity: Date.now() });
+        await delivered;
+
+        await waitForCondition(() => received.some((message) => message.content.text.includes("Say hello.")), `the ${name} to arrive`);
+        assert.deepEqual(calls()[0], ["-u", "-S", "/main.sock", "split-window", "-d", "-h", "-t", "%3", "-c", project, "-P", "-F", "#{pane_id}"]);
+      }
+    })));
+  } finally {
+    await harness.emitLifecycle("session_shutdown");
+    for (const worker of workers) await worker.disconnect().catch(() => undefined);
+    await setup.cleanup();
+    for (const dir of [tmux.dir, ...projects]) rmSync(dir, { recursive: true, force: true });
   }
 });
 

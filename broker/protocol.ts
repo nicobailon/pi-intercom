@@ -318,6 +318,9 @@ export function isSessionRegistration(value: unknown): value is SessionRegistrat
   if (value.herdrSocketPath !== undefined && typeof value.herdrSocketPath !== "string") {
     return false;
   }
+  if (value.tmuxSocketPath !== undefined && typeof value.tmuxSocketPath !== "string") {
+    return false;
+  }
   if (value.hostPane !== undefined && !isHostPane(value.hostPane)) {
     return false;
   }

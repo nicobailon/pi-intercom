@@ -17,8 +17,8 @@ export const herdrHost: PaneHost = {
     const terminalId = env.HC_TERMINAL_ID?.trim();
     return terminalId ? { pane: { kind: "herdr-app", id: terminalId } } : undefined;
   },
-  open: (from, launch) => from.kind === "herdr-app"
-    ? openHerdrAppPane({ ...launch, terminalId: from.id })
+  open: ({ pane }, launch) => pane.kind === "herdr-app"
+    ? openHerdrAppPane({ ...launch, terminalId: pane.id })
     : openHerdrTuiPane(launch),
   locate: locateHerdr,
 };
